@@ -1,115 +1,389 @@
 # Viral Counters
 
-Instagram follower counter and Google Reviews display, delivered as an installable web app (PWA) that works on iPhone, iPad, Android and desktop. One Node server hosts every business: each gets its own link and PIN, and its Instagram/Google credentials stay encrypted on the server.
+Viral Counters is an installable web app (PWA) for Instagram follower and Google Reviews displays. A single Node server hosts multiple businesses. Each business has its own display link and four-digit PIN; API credentials are stored encrypted in SQLite on the server.
+
+## Where to start
+
+- **Already running on the VPS?** See [Start, stop and check the VPS](#start-stop-and-check-the-vps).
+- **Changed a customer's token?** See [Update a tenant from its file](#update-a-tenant-from-its-file).
+- **Want to run it on your computer?** See [Run locally](#run-locally-windows).
+- **Setting up a new VPS or moving servers?** See [VPS setup](#vps-setup) and [Move to a new VPS](#move-to-a-new-vps).
+
+**You do not need to log in or restart Docker every day.** Leave the services running when customers need their displays. They continue running after you exit SSH. Check backups and token errors periodically, and act when a token, customer or deployment needs attention.
 
 ## How it works
 
-Each business gets an unguessable link plus a 4-digit PIN:
+1. An administrator creates a business using the tenant CLI. The CLI prints its unique link and PIN.
+2. The customer opens the link, enters the PIN and selects a display. The browser stores a signed, HTTP-only cookie so the PIN is not needed on every visit.
+3. The app requests the business's data from the server. The server calls Instagram and Google with that business's credentials; the browser does not receive those credentials.
+4. The server caches data and streams follower updates to connected displays. It periodically attempts to renew eligible Instagram tokens; check the tenant list for errors.
 
+The React app is in `src/`, the server and CLI are in `server/`, and Docker Compose and Caddy provide deployment and HTTPS. The SQLite database is in the persistent `counters-data` Docker volume.
+
+## Run locally (Windows)
+
+You need [Node.js](https://nodejs.org/) 22.13 or newer and npm. Docker is not required. Open PowerShell in the project folder:
+
+```powershell
+cd C:\Projects\SocialMediaCounter
+node --version
+npm --version
+npm ci
 ```
-https://counters.viralcounters.com/d/k7Qx9...   -> Business A (its own tokens, settings, PIN)
-https://counters.viralcounters.com/d/m2Vb4...   -> Business B
+
+### 1. Configure the local server
+
+If you do not already have a local `.env`, create one from the example. Do **not** overwrite an existing `.env`:
+
+```powershell
+Copy-Item .env.example .env
+notepad .env
 ```
 
-- Tokens and API keys live **encrypted in a SQLite database on the server** (`MASTER_KEY` encrypts them). Devices only hold a signed session cookie, never a secret.
-- Opening a link asks for the PIN once per device. Wrong PINs are throttled (5 tries per device, then growing lockouts; 30 failures per hour per display).
-- Each link has its own web manifest, so "Add to Home Screen" installs that business's display.
-- The server only polls Instagram for businesses that currently have a display open, and shares one cached fetch between that business's screens.
-- Instagram long-lived tokens are renewed automatically when they are within 10 days of expiring. `list` shows any renewal error so you can replace the token with `set-token`.
+For a **new** local `.env`, generate a key in PowerShell:
 
-| Part | Where |
-|---|---|
-| React app (displays, PIN screen) | `src/` |
-| Service worker, manifest, icons | `src/service-worker.js`, `public/` |
-| Server (API, per-business manifest, SSE) | `server/server.js` |
-| Database, encryption, PIN limiter | `server/db.js`, `server/vault.js`, `server/pinLimiter.js` |
-| Admin CLI | `server/cli.js` |
-| Deployment | `Dockerfile`, `docker-compose.yml`, `Caddyfile` |
+```powershell
+node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+```
 
-## Setup guide
+In `.env`, paste the generated value after `MASTER_KEY=` (or keep the existing key), change `BASE_URL` to `http://localhost:3000`, and **remove the `PORT=4000` line**. Save the file. The Node server defaults to port 4000, while React defaults to port 3000; leaving `PORT=4000` in `.env` would make both try to use the same port. Leave `DATA_DIR` and `TRUST_PROXY` commented out for local development.
 
-### A. Run it locally first
+Keep the same local `MASTER_KEY` when restarting: changing it makes existing local credentials and PINs unusable. Do not copy the VPS key or database into local development. The local `.env` and `data/` directory are ignored by Git.
 
-1. Install Node 22.13 or newer, then `npm install`.
-2. In `.env`, add `MASTER_KEY=` followed by 32+ random characters:
-   `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`
-3. Create a test business. Put its values (see `customer.env.example`) in a file such as `tenants/test.env`:
-   `npm run tenant -- create --name "Test" --env tenants/test.env`
-   It prints the business link and a PIN. Note both.
-4. Terminal 1: `npm run server`. Terminal 2: `npm start`.
-5. Open `http://localhost:3000/d/<key from step 3>`, enter the PIN, and pick a display.
-6. To test the installable version: `npm run build`, `npm run server`, then open `http://localhost:4000/d/<key>` (the service worker only runs in production builds).
+### 2. Create a local test tenant
 
-### B. Deploy to the VPS (one time)
+Create the ignored tenant directory:
 
-1. Get a VPS (Ubuntu) and install Docker.
-2. In DNS for `viralcounters.com`, add an `A` record: `counters` -> the VPS IP. The main website can stay where it is.
-3. Clone the repo onto the VPS and create the customer folder: `mkdir tenants`.
-4. Create `server.env` (gitignored; see `.env.example`):
+```powershell
+New-Item -ItemType Directory -Force tenants
+```
+
+If you already have `test.env` in the project root, move it into this directory so it is not accidentally committed. Do this only if `tenants\test.env` does not already exist:
+
+```powershell
+Move-Item .\test.env .\tenants\test.env
+```
+
+Otherwise, create the file from the template:
+
+```powershell
+Copy-Item customer.env.example tenants\test.env
+notepad tenants\test.env
+```
+
+Fill in the Instagram token, Google Places API key, Place ID and review URL. Real data requires valid provider credentials. Keep this file private; it contains plaintext credentials.
+
+Create the tenant once:
+
+```powershell
+npm run tenant -- create --name "Local Test" --env tenants\test.env
+```
+
+Save the printed local link and four-digit PIN. To find the link again later, run `npm run tenant -- list`; the PIN cannot be retrieved, but `npm run tenant -- set-pin 1` generates a new one for tenant ID 1 (replace it with the correct ID). Do not create another tenant on every restart.
+
+### 3. Start the server and frontend
+
+In the first PowerShell terminal, from the project folder:
+
+```powershell
+npm run server
+```
+
+Leave it running. Open a second PowerShell terminal in the same folder and run:
+
+```powershell
+npm start
+```
+
+Open the tenant link printed earlier, such as `http://localhost:3000/d/<key>`, in the browser on this computer and enter the PIN. Replace `<key>` with the actual key, without angle brackets. The root page alone is not a tenant display. The React development server proxies API requests to the Node server on port 4000.
+
+To stop, press Ctrl+C in each terminal. Next time, start the two processes again and use the same link and PIN.
+
+For a production-style local build, stop the development processes, run `npm run build`, then `npm run server` and open the same tenant path at `http://localhost:4000/d/<key>`. The service worker is enabled in the production build, not the development server. `localhost` on an iPhone refers to the phone itself, not your computer; use the HTTPS deployment to test iOS installation.
+
+If startup fails, check the terminal output, the Node version, `.env`'s `MASTER_KEY`, and whether ports 3000 and 4000 are already in use. For invalid or missing data, check the tenant credentials and server logs. Local tenants and settings are separate from the VPS.
+
+Run tests with `npm test -- --watchAll=false` and `npm run test:server`.
+
+## VPS setup
+
+These instructions use an Ubuntu 24.04 VPS, Docker with the Compose plugin, and the domain `viralcounters.tech`. Except for the initial root setup, server commands below assume an SSH session as the `deploy` user. Run commands one at a time and stop if any command fails.
+
+1. Set the domain's **root A record** (`@`) to the VPS IPv4 address. This routes `viralcounters.tech` to the VPS; it replaces any existing website served from that address. Check existing A and AAAA records and avoid changing them until you are ready to move the site.
+2. Create a deployment user if needed. From a root SSH session on a new VPS:
+
+   ```bash
+   adduser deploy
+   usermod -aG sudo deploy
    ```
-   MASTER_KEY=<64 random hex characters>
-   BASE_URL=https://counters.viralcounters.com
-   DOMAIN=counters.viralcounters.com
+
+   Install an SSH public key for `deploy`, then test `ssh deploy@<vps-ip>` in a **second** terminal before closing the root session or disabling root/password login. Keep provider console access available for recovery.
+
+   Install Docker Engine and its Compose plugin using [Docker's Ubuntu instructions](https://docs.docker.com/engine/install/ubuntu/). As root or with `sudo`, run `usermod -aG docker deploy`, then sign out and reconnect so the group change takes effect. Verify with `docker compose version` and `docker ps`. Docker group membership provides root-equivalent access.
+
+   Allow SSH, HTTP (80) and HTTPS (443) in both the VPS provider's firewall and the OS firewall; do not enable a firewall before allowing your SSH connection.
+3. Clone the project and select the PWA branch:
+
+   ```bash
+   git clone --branch pogressive_web_app https://github.com/ANIKKAZI/social_media_counter.git
+   cd ~/social_media_counter
+   mkdir -p tenants
+   chmod 700 tenants
    ```
-   **Back up `MASTER_KEY` somewhere safe and off the server.** Without it the stored tokens and PINs cannot be read.
-5. Start it: `docker compose --env-file server.env up -d --build` (Caddy gets the HTTPS certificate automatically).
-6. Check `https://counters.viralcounters.com/api/health` returns `"ok":true`.
-7. Schedule a nightly backup (cron on the VPS) and copy the files off the server:
-   `0 3 * * * cd /path/to/repo && docker compose exec -T app node server/cli.js backup`
 
-### C. Onboard a new business (repeat for every tenant)
+4. Create `server.env` with restricted permissions:
 
-1. Collect the business's Instagram token, Google Places API key (Places API (New) enabled), Place ID and Google review link.
-2. On the VPS, copy the template and fill it in:
-   `cp customer.env.example tenants/joes-cafe.env`, then edit `tenants/joes-cafe.env`.
-3. Create the business:
-   `docker compose exec app node server/cli.js create --name "Joe's Cafe" --env /tenants/joes-cafe.env`
-   It prints the business link and a random 4-digit PIN (add `--pin 1234` to choose one).
-4. Send the link and PIN to the customer.
-5. On the customer's tablet, open the link in Safari (iPad/iPhone) or Chrome (Android) and enter the PIN.
-   - iPad/iPhone: Share -> **Add to Home Screen**.
-   - Android/desktop Chrome: **Install app**.
+   ```bash
+   umask 077
+   printf 'MASTER_KEY=%s\nBASE_URL=https://viralcounters.tech\nDOMAIN=viralcounters.tech\n' "$(openssl rand -hex 32)" > server.env
+   chmod 600 server.env
+   ```
 
-   Then open it from the home-screen icon (enter the PIN once more if asked), and pick Instagram or Google reviews.
-6. Confirm the numbers appear. If not, run `docker compose exec app node server/cli.js list` to see the token status.
+   Run this **only for a new installation**; it overwrites `server.env`. Do not overwrite an existing `server.env` or generate a new key when restoring an existing database. Store a secure off-server copy of `MASTER_KEY`: losing it makes stored credentials unreadable and invalidates PIN verification and sessions. `server.env`, tenant files, links and backups are sensitive; do not commit them or paste them into chat.
 
-### D. Day-to-day admin
+   For Docker, omit `DATA_DIR` and `TRUST_PROXY` from `server.env`, or set them to `/data` and `1` respectively. The image provides these values. Local-development values such as `DATA_DIR=./data` and `TRUST_PROXY=0` override them and break persistence or proxy handling.
 
-Run each command as `docker compose exec app node server/cli.js <command>` (locally: `npm run tenant -- <command>`). `<id>` is the number shown by `list`.
+5. Start and check the services:
 
-| Task | Command |
-|---|---|
-| See all businesses, links, token expiry, errors | `list` |
-| Token expired or changed | `set-token <id> <new-token>` |
-| Customer settings changed | edit `tenants/<name>.env`, then `update <id> --env /tenants/<name>.env` |
-| Change PIN (signs out every device) | `set-pin <id> [1234]` |
-| Link leaked | `rotate-key <id>` (the old link stops working; reinstall from the new one) |
-| Pause or resume a customer | `disable <id>` / `enable <id>` |
-| Rename | `rename <id> "New name"` |
-| Backup the database | `backup` |
+   ```bash
+   docker compose --env-file server.env up -d --build
+   docker compose --env-file server.env ps
+   curl https://viralcounters.tech/api/health
+   ```
 
-Changes apply on the next request, so no restart is needed.
+   Caddy obtains a certificate after DNS resolves to the VPS and ports 80 and 443 are reachable. The health endpoint should return `"ok":true`; it does not verify customer API credentials. If HTTPS fails, check DNS, the firewalls and Caddy logs.
 
-### E. Update the app
+## Onboard a new business
 
-`git pull && docker compose --env-file server.env up -d --build`. Installed apps pick up the new version automatically, usually within an hour.
-
-## Notes
-
-- The service worker (`src/service-worker.js`) precaches only the app shell. `/api/*` is never cached. A new build is picked up automatically (checked hourly and on launch).
-- The screen is kept awake with the Screen Wake Lock API (iOS 16.4+ home-screen apps).
-- PWA icons are in `public/` (`icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `apple-touch-icon.png`), generated from `branding/viral-counters-logo.png`.
-- iOS has no true fullscreen for web apps; standalone mode hides Safari's UI. iOS home-screen apps keep their own cookies, so enter the PIN once inside the installed app.
-- Anyone with a link and PIN can view that business's display. Use `rotate-key` / `set-pin` to revoke access.
-- `tenants/` and `server.env` hold secrets and are gitignored. Never commit them or share them unencrypted.
-
-## Development
+Repeat these steps for each tenant. Collect the business's Instagram token, Google Places API key, Place ID and Google review URL. Enable Places API (New) for the Google key.
 
 ```bash
-npm start             # React dev server on :3000 (open /d/<key>)
-npm run server        # backend on :4000 (needs Node 22.13+ and MASTER_KEY)
-npm test              # frontend tests
-npm run test:server   # server tests
+cd ~/social_media_counter
+cp customer.env.example tenants/joes-cafe.env
+chmod 600 tenants/joes-cafe.env
+nano tenants/joes-cafe.env
 ```
 
-In the browser the app talks to the Node backend through its `/d/<key>` link (`src/liveData.js`).
+Replace the placeholder values and save with Ctrl+O, Enter, then Ctrl+X. Optional `SPIN_*` settings are documented in the template. Create the tenant:
+
+```bash
+docker compose --env-file server.env exec app node server/cli.js create \
+  --name "Joe's Cafe" --env /tenants/joes-cafe.env
+```
+
+Save the printed link and PIN and send them to the customer securely. The PIN is not recoverable from the database; use `set-pin` to issue another. On an iPhone or iPad, open the link in Safari, use Share > Add to Home Screen, then open the installed app and enter the PIN if asked again. Verify both displays with real customer data.
+
+The customer file is an import input, not a live configuration file. Changes to it require the CLI `update` command. It contains plaintext secrets, so restrict its permissions and delete it when no longer needed according to your retention policy.
+
+## Start, stop and check the VPS
+
+These are **on-demand** instructions, not a daily checklist. Connect only when you need to make a change, check a problem, or stop or start the displays:
+
+```bash
+ssh deploy@2.25.136.121
+cd ~/social_media_counter
+```
+
+Run the following Docker commands on the VPS, in that folder. Always include `--env-file server.env`.
+
+### What runs and when are APIs called?
+
+There are two services:
+
+| Service | Purpose |
+| --- | --- |
+| `app` | Runs the server, serves tenant data, and makes Meta and Google API calls. |
+| `caddy` | Provides HTTPS and forwards requests to `app`; it does not make the customer Meta or Google data calls. |
+
+While `app` is running, Instagram follower data is polled for connected displays, and Google data is fetched when requested and cached. Meta token renewal is also attempted periodically for eligible active tenants, even without an open display. Closing a browser or stopping only `caddy` therefore does **not** guarantee that Meta calls stop.
+
+### Stop everything when displays are not needed
+
+```bash
+docker compose --env-file server.env stop
+docker compose --env-file server.env ps --all
+```
+
+Check that **both** `app` and `caddy` are stopped (their state is `exited`). Once `app` has stopped, this deployment cannot make further Meta or Google calls. Any request already in progress may have reached the provider before shutdown; other deployments or applications using the same credentials are unaffected. Customer displays and HTTPS will be unavailable until you start them again. Data, tenant links and PINs remain in the Docker volume.
+
+You can stop only `app` with `docker compose --env-file server.env stop app` to stop this app's API activity, but `caddy` would remain up and displays would fail. Stopping both is simpler.
+
+If you prefer to remove the stopped containers and their Compose network instead, `docker compose --env-file server.env down` does that without deleting named volumes by default. It is not necessary for an ordinary pause. **Never add `-v`** unless you deliberately want to delete the database and Caddy volumes.
+
+### Start the displays again
+
+```bash
+docker compose --env-file server.env up -d
+docker compose --env-file server.env ps
+```
+
+Check that both services are running, then open a customer's display link. API calls resume as needed, including background token renewal. A token can expire while the app is stopped; if the display fails, check the token status and logs.
+
+Services running with `restart: unless-stopped` normally return after a VPS reboot. If you deliberately stop them, start them again with `up -d` when needed. A long shutdown can also prevent scheduled in-app backups and token renewals.
+
+### Check a problem or leave SSH
+
+```bash
+docker compose --env-file server.env ps --all
+docker compose --env-file server.env logs -f
+```
+
+Press Ctrl+C to stop viewing logs; this does **not** stop the services. Run `exit` to leave SSH; this also does **not** stop the services.
+
+If Docker reports permission denied, check `groups` for `docker`. Group changes require signing out and back in. If Compose cannot find its configuration, check that you are in `~/social_media_counter` and on the correct branch.
+
+## Manage tenants
+
+List tenant IDs, links and token status:
+
+```bash
+docker compose --env-file server.env exec app node server/cli.js list
+```
+
+The output contains sensitive display links. In the following commands replace `1` with the correct tenant ID.
+
+### Update a tenant from its file
+
+Use this when you have edited a tenant file and want to apply its changes. Editing the file alone does not update the database. For example, on the VPS:
+
+```bash
+cd ~/social_media_counter
+docker compose --env-file server.env exec app node server/cli.js list
+docker compose --env-file server.env exec app node server/cli.js update 1 --env /tenants/art-speaks.env
+```
+
+Replace `1` with the Art Speaks ID from `list`. The `app` service must be running for `exec`. Editing the file on your computer does not change the VPS copy; update the VPS file separately before running the VPS command.
+
+For local development, use the local ID and file instead:
+
+```powershell
+cd C:\Projects\SocialMediaCounter
+npm run tenant -- list
+npm run tenant -- update 1 --env tenants\art-speaks.env
+```
+
+**Before applying:** `update` reapplies all settings; omitted settings revert to defaults, and nonempty credentials replace the current credentials. An old file can overwrite an automatically refreshed Instagram token. Check its contents first, or remove its token line to keep the current database token. To change only the Instagram token, use `set-token` below.
+
+After updating, open the tenant display and check the data. A cached result may remain until the next refresh. Check `list` and the app logs if the display fails.
+
+### Replace an Instagram token
+
+The server attempts renewal in the background; `list` shows renewal errors. Obtain a valid replacement if renewal fails. Enter it without saving it in shell history:
+
+```bash
+read -rs -p "New Instagram token: " TOKEN; echo
+docker compose --env-file server.env exec -T app node server/cli.js set-token 1 "$TOKEN"
+unset TOKEN
+```
+
+The token is still briefly visible in process arguments to privileged users. Do not paste it into chat. Check `list`, the display and server logs afterward. Cached follower data can remain until the next refresh. The CLI accepts `--expires-days <days>` only if you know the actual remaining lifetime.
+
+If you later run `update --env` with a stale customer file, it can replace the newer token with the old one. Keep that file current or remove its token line before updating settings.
+
+### PIN, link and tenant departure
+
+```bash
+# Generate a new PIN and invalidate existing signed-in sessions
+docker compose --env-file server.env exec app node server/cli.js set-pin 1
+
+# Generate a new link and invalidate sessions; reinstall displays from the new link
+docker compose --env-file server.env exec app node server/cli.js rotate-key 1
+
+# Disable or re-enable a business
+docker compose --env-file server.env exec app node server/cli.js disable 1
+docker compose --env-file server.env exec app node server/cli.js enable 1
+```
+
+When a business leaves, disable it, verify its link is inactive, and revoke its provider credentials where appropriate. Disabling does **not** delete its database record, encrypted credentials or backups. The CLI currently has no deletion command. If re-enabling, rotate the PIN or link first if old sessions must not regain access. Handle retained customer files and backups according to your retention policy.
+
+## Backups
+
+Create a consistent SQLite snapshot while the app is running:
+
+```bash
+docker compose --env-file server.env exec -T app node server/cli.js backup
+```
+
+The CLI prints the file path in `/data/backups` and keeps the last 14 backups there. A snapshot in the same Docker volume is not an off-server backup. Copy the backup directory to the VPS host, then transfer it securely to separate storage. Host copies under `backups/` are excluded from Git and Docker build context, but still need secure storage and retention:
+
+```bash
+mkdir -p backups
+chmod 700 backups
+docker compose --env-file server.env cp app:/data/backups/. ./backups/
+chmod -R go-rwx backups
+```
+
+Backup filenames have minute precision; wait at least a minute before taking another snapshot.
+
+Optional: schedule a nightly snapshot with `crontab -e`, replacing the path if necessary. This runs automatically; it is not something you need to do manually each day:
+
+```cron
+0 3 * * * cd /home/deploy/social_media_counter && docker compose --env-file server.env exec -T app node server/cli.js backup
+```
+
+This job only succeeds while `app` is running, and it does **not** copy backups off-server. Arrange and periodically check a separate secure off-server copy; choose a backup schedule based on how much data you can afford to lose. Back up `MASTER_KEY` separately and test a restore. Hostinger's weekly backups are an additional safety net.
+
+## Move to a new VPS
+
+Plan downtime for the final cutover and keep the old VPS until verification succeeds. The existing display links stay the same if the domain, database and display keys are unchanged.
+
+1. Prepare the new Ubuntu VPS with Docker, the same project branch, an empty `tenants/` directory and firewall rules, as in VPS setup. Do not point DNS at it yet.
+2. Securely copy `server.env` from the old VPS to the new project directory. For example, from the new VPS, if its `deploy` user can SSH to the old VPS:
+
+   ```bash
+   cd ~/social_media_counter
+   umask 077
+   scp deploy@<old-vps-ip>:/home/deploy/social_media_counter/server.env ./server.env
+   chmod 600 server.env
+   ```
+
+   Keep the **same `MASTER_KEY`**, `BASE_URL=https://viralcounters.tech` and `DOMAIN=viralcounters.tech`. Do not copy customer env files unless needed. If direct SSH is unavailable, transfer through a trusted computer using a secure method.
+3. At cutover, stop traffic to the old app and stop tenant administration. On the old VPS:
+
+   ```bash
+   cd ~/social_media_counter
+   docker compose --env-file server.env stop caddy
+   docker compose --env-file server.env exec -T app node server/cli.js backup
+   docker compose --env-file server.env stop app
+   mkdir -p backups
+   chmod 700 backups
+   docker compose --env-file server.env cp app:/data/backups/. ./backups/
+   chmod -R go-rwx backups
+   ```
+
+   Note the snapshot filename printed by `backup`. From the new VPS, copy that specific file, replacing the IP and filename:
+
+   ```bash
+   scp deploy@<old-vps-ip>:/home/deploy/social_media_counter/backups/<snapshot-filename>.db ~/social_media_counter/tenants/restore.db
+   ```
+
+   The brief gap between the snapshot and stopping the app could omit a concurrent background token renewal; check token status after cutover.
+4. On the new VPS, build the image and copy the snapshot into a **fresh, empty** data volume, before starting the application:
+
+   ```bash
+   cd ~/social_media_counter
+   chmod 600 tenants/restore.db
+   docker compose --env-file server.env build app
+   docker compose --env-file server.env run --rm --no-deps --entrypoint sh app \
+     -c 'test -f /tenants/restore.db && test -z "$(ls -A /data)" && cp /tenants/restore.db /data/counters.db'
+   docker compose --env-file server.env up -d
+   docker compose --env-file server.env exec app node server/cli.js list
+   ```
+
+   The copy requires an empty data volume. If it fails, stop and investigate rather than deleting an existing volume. Verify the expected tenants and token status. The restore copy is sensitive; remove `tenants/restore.db` after verification.
+5. Change the root A record for `viralcounters.tech` to the new VPS IP. Update any existing AAAA record as well. After DNS propagates, verify HTTPS, `/api/health`, tenant PIN login and real follower/review data. Keep the old VPS stopped during cutover to avoid divergent databases.
+
+The restore procedure should be rehearsed on a separate test VPS before relying on it in an emergency. If cutover fails, retain both backups and decide which database is authoritative before bringing either server back into service.
+
+## Updating the application
+
+Back up first, then update the same branch and rebuild:
+
+```bash
+cd ~/social_media_counter
+git pull --ff-only
+docker compose --env-file server.env up -d --build
+docker compose --env-file server.env ps
+```
+
+Check the health endpoint and a tenant display afterward. Installed PWAs check for updates, but delivery can depend on the device and browser.

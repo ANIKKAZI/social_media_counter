@@ -16,7 +16,7 @@ services:
       - "80:80"
       - "443:443"
     environment:
-      DOMAIN: ${DOMAIN:?set DOMAIN, e.g. counters.viralcounters.com}
+      DOMAIN: ${DOMAIN:?set DOMAIN, e.g. viralcounters.tech}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data

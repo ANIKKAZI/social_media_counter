@@ -25,5 +25,6 @@ yarn-error.log*
 
 # Multi-tenant server data (SQLite database, backups) and production secrets
 /data
+/backups
 /server.env
 /tenants
