@@ -1,16 +1,18 @@
 {
-  "short_name": "IG Counter",
-  "name": "Instagram Follower Counter",
+  "id": "/",
+  "short_name": "Viral Counters",
+  "name": "Viral Counters",
+  "description": "Live Instagram follower counter and Google Reviews display",
   "icons": [
-    {
-      "src": "instagram-logo.svg",
-      "sizes": "any",
-      "type": "image/svg+xml"
-    }
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ],
-  "start_url": ".",
-  "display": "fullscreen",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["fullscreen", "standalone"],
   "orientation": "any",
-  "theme_color": "#E1306C",
-  "background_color": "#000000"
+  "theme_color": "#08080f",
+  "background_color": "#08080f"
 }

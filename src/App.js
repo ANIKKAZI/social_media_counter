@@ -5,7 +5,9 @@ import { InstagramIcon, GoogleIcon } from './components/shared';
 import './App.css';
 import GoogleReviews from './components/GoogleReviews';
 import useRuntimeConfig from './hooks/useRuntimeConfig';
-import { fetchInstagramProfile, isNativeApp } from './liveData';
+import useWakeLock from './hooks/useWakeLock';
+import AccessGate from './components/AccessGate';
+import { fetchInstagramProfile, getDisplayBase } from './liveData';
 
 const DEFAULT_FALLBACK_FETCH_INTERVAL_MS = 1_000;
 
@@ -27,13 +29,14 @@ function KioskSplash({ visible, onStart, platform }) {
   </div>;
 }
 
-function App() {
+function Display() {
   const runtimeConfig = useRuntimeConfig();
   const [kioskReady, setKioskReady] = useState(false);
   const [session, setSession] = useState(null);
   const [followers, setFollowers] = useState(0);
   const [todayGrowth, setTodayGrowth] = useState(0);
   const hasSession = Boolean(session);
+  useWakeLock(kioskReady);
   const handleStart = useCallback(() => { requestKioskFullscreen(); setTimeout(() => setKioskReady(true), 200); }, []);
   const handleConnect = useCallback((info) => { setSession(info); setFollowers(info.followers); setTodayGrowth(0); requestKioskFullscreen(); }, []);
   useEffect(() => {
@@ -44,20 +47,25 @@ function App() {
       setSession(prev => ({ ...prev, displayName: fresh.username, profilePictureUrl: fresh.profilePictureUrl || prev.profilePictureUrl }));
       setFollowers(prev => { const diff = fresh.followers - prev; if (diff > 0) setTodayGrowth(g => g + diff); return fresh.followers; });
     };
-    const stream = isNativeApp ? null : new EventSource('/api/events');
+    const stream = new EventSource(`${getDisplayBase()}/api/events`);
     const startFallback = () => {
-      if (!fallbackId) fallbackId = setInterval(async () => { try { applyProfile(await fetchInstagramProfile()); } catch (_) { /* Backend may still be starting. */ } }, fallbackInterval);
+      if (!fallbackId) fallbackId = setInterval(async () => {
+        try { applyProfile(await fetchInstagramProfile()); } catch (err) {
+          // PIN changed or link revoked: reload so the gate asks again or shows the inactive screen.
+          if (err?.status === 401 || err?.status === 404) window.location.reload();
+        }
+      }, fallbackInterval);
     };
-    if (stream) {
-      stream.onopen = () => { if (fallbackId) { clearInterval(fallbackId); fallbackId = undefined; } };
-      stream.onmessage = (event) => { try { applyProfile(JSON.parse(event.data)); } catch (_) { /* Ignore malformed events. */ } };
-      stream.onerror = startFallback;
-    } else {
-      startFallback();
-    }
-    return () => { stream?.close(); if (fallbackId) clearInterval(fallbackId); };
+    stream.onopen = () => { if (fallbackId) { clearInterval(fallbackId); fallbackId = undefined; } };
+    stream.onmessage = (event) => { try { applyProfile(JSON.parse(event.data)); } catch (_) { /* Ignore malformed events. */ } };
+    stream.onerror = startFallback;
+    return () => { stream.close(); if (fallbackId) clearInterval(fallbackId); };
   }, [hasSession, runtimeConfig.fallbackPollIntervalMs]);
   return <><>{!session ? <SetupPage onConnect={handleConnect} /> : session.platform === 'google' ? <GoogleReviews config={runtimeConfig} onBack={() => setSession(null)} /> : <DisplayManager followers={followers} todayGrowth={todayGrowth} username={session.displayName} profilePictureUrl={session.profilePictureUrl} onBack={() => setSession(null)} config={runtimeConfig} />}</><KioskSplash visible={!kioskReady} platform={session?.platform} onStart={handleStart} /></>;
+}
+
+function App() {
+  return <AccessGate><Display /></AccessGate>;
 }
 
 export default App;

@@ -23,5 +23,7 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 
-# Built APK
-/ViralCounters.apk
+# Multi-tenant server data (SQLite database, backups) and production secrets
+/data
+/server.env
+/tenants

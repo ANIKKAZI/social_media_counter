@@ -1,59 +1,36 @@
-import { Capacitor } from '@capacitor/core';
+// Every business has its own link: /d/<key>. All API calls go to the server (which holds the secrets) under it.
+const DISPLAY_PATH = /^\/d\/([A-Za-z0-9_-]{16,64})(?:\/|$)/;
 
-// In the Android APK there is no backend, so data is fetched straight from the APIs.
-// In the browser the Node server (which holds the secrets) is used instead.
-export const isNativeApp = Capacitor.isNativePlatform();
+export function getDisplayBase() {
+  const match = window.location.pathname.match(DISPLAY_PATH);
+  return match ? `/d/${match[1]}` : '';
+}
 
-export const NATIVE_POLL_INTERVAL_MS = 30_000;
+export class ApiError extends Error {
+  constructor(message, status, code, retryAfterSec) {
+    super(message);
+    this.status = status;
+    this.code = code;
+    this.retryAfterSec = retryAfterSec;
+  }
+}
+
+async function callApi(name, options = {}) {
+  const res = await fetch(`${getDisplayBase()}/api/${name}`, { cache: 'no-store', credentials: 'same-origin', ...options });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data.error) throw new ApiError(data.error || `HTTP ${res.status}`, res.status, data.code, data.retryAfterSec);
+  return data;
+}
+
+export const fetchDisplaySession = () => callApi('session');
+
+export const submitPin = pin => callApi('auth', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pin }) });
 
 export async function fetchInstagramProfile() {
-  if (!isNativeApp) {
-    const res = await fetch('/api/followers', { cache: 'no-store' });
-    const data = await res.json();
-    if (!res.ok || data.error) throw new Error(data.error || `HTTP ${res.status}`);
-    return { username: data.username, followers: Number(data.followers) || 0, profilePictureUrl: data.profilePictureUrl || null };
-  }
-
-  const token = process.env.REACT_APP_INSTAGRAM_TOKEN;
-  if (!token) throw new Error('Instagram token not configured. Set META_ACCESS_TOKEN in .env and rebuild the APK.');
-  const res = await fetch(`https://graph.instagram.com/v25.0/me?fields=id,username,followers_count,profile_picture_url&access_token=${encodeURIComponent(token)}`);
-  const data = await res.json();
-  if (!res.ok || data.error) throw new Error(data.error?.message || `HTTP ${res.status}`);
-  return { username: data.username, followers: Number(data.followers_count) || 0, profilePictureUrl: data.profile_picture_url || null };
+  const data = await callApi('followers');
+  return { username: data.username, followers: Number(data.followers) || 0, profilePictureUrl: data.profilePictureUrl || null };
 }
 
-export async function fetchGoogleReviews() {
-  if (!isNativeApp) {
-    const res = await fetch('/api/google-reviews', { cache: 'no-store' });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return res.json();
-  }
+export const fetchGoogleReviews = () => callApi('google-reviews');
 
-  const apiKey = process.env.REACT_APP_GOOGLE_PLACES_API_KEY;
-  const placeId = process.env.REACT_APP_GOOGLE_PLACE_ID;
-  if (!apiKey || !placeId) throw new Error('GOOGLE_PLACES_API_KEY and GOOGLE_PLACE_ID must be set in .env and the APK rebuilt.');
-  const res = await fetch(`https://places.googleapis.com/v1/places/${encodeURIComponent(placeId)}`, {
-    headers: { 'X-Goog-Api-Key': apiKey, 'X-Goog-FieldMask': 'id,displayName,rating,userRatingCount' },
-  });
-  const body = await res.json();
-  if (!res.ok || body.error) throw new Error(body.error?.message || `Google Places HTTP ${res.status}`);
-  return {
-    placeId: body.id || placeId,
-    name: body.displayName?.text || '',
-    rating: Number(body.rating) || 0,
-    reviewCount: Number(body.userRatingCount) || 0,
-  };
-}
-
-export async function fetchRuntimeConfig() {
-  if (!isNativeApp) {
-    const res = await fetch('/api/config', { cache: 'no-store' });
-    return res.ok ? res.json() : null;
-  }
-  return {
-    fallbackPollIntervalMs: NATIVE_POLL_INTERVAL_MS,
-    googleReviewUrl: process.env.REACT_APP_GOOGLE_REVIEW_URL,
-    googleFallbackCount: Number(process.env.REACT_APP_GOOGLE_REVIEW_COUNT) || 0,
-    googleFallbackRating: Number(process.env.REACT_APP_GOOGLE_RATING) || 0,
-  };
-}
+export const fetchRuntimeConfig = () => callApi('config');

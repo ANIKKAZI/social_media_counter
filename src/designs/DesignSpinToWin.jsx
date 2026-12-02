@@ -14,29 +14,6 @@ export const DEFAULT_SPIN_REWARDS = [
     { label: 'TRY AGAIN', description: 'Thanks for playing—come back soon', color: '#dc0076', active: true },
 ];
 
-function spinSettingsFromBuildEnv() {
-  const rewards = DEFAULT_SPIN_REWARDS.map((reward, index) => {
-    const number = index + 1;
-    const active = process.env[`REACT_APP_SPIN_REWARD_${number}_ACTIVE`];
-    return {
-      ...reward,
-      label: process.env[`REACT_APP_SPIN_REWARD_${number}_LABEL`] || reward.label,
-      description: process.env[`REACT_APP_SPIN_REWARD_${number}_DESCRIPTION`] || reward.description,
-      color: process.env[`REACT_APP_SPIN_REWARD_${number}_COLOR`] || reward.color,
-      active: active == null ? reward.active : !/^false|0|no$/i.test(active),
-    };
-  });
-  return {
-    rewards,
-    callToAction: process.env.REACT_APP_SPIN_CALL_TO_ACTION,
-    redemption: process.env.REACT_APP_SPIN_REDEMPTION_INSTRUCTIONS,
-    spinCampaignEnabled: process.env.REACT_APP_SPIN_CAMPAIGN_ENABLED !== 'false',
-    spinCampaignStart: process.env.REACT_APP_SPIN_CAMPAIGN_START,
-    spinCampaignEnd: process.env.REACT_APP_SPIN_CAMPAIGN_END,
-    spinLimitPerCustomer: Number(process.env.REACT_APP_SPIN_LIMIT_PER_CUSTOMER || 1),
-  };
-}
-
 export const DEFAULT_SPIN_CONFIG = {
   callToAction: 'Follow us or share a review to play',
   redemption: 'Show this screen to a team member to redeem. Valid for 30 days.',
@@ -94,7 +71,7 @@ function PrizeWheel({ rewards, rotation, spinning }) {
 }
 
 export default function DesignSpinToWin({ followers = 0, username, profilePictureUrl, platform = 'instagram', googleReviewUrl, rating, spinConfig }) {
-  const config = { ...DEFAULT_SPIN_CONFIG, ...spinSettingsFromBuildEnv(), ...(spinConfig || {}) };
+  const config = { ...DEFAULT_SPIN_CONFIG, ...(spinConfig || {}) };
   const [spinning, setSpinning] = useState(false);
   const [rotation, setRotation] = useState(0);
   const [result, setResult] = useState(null);
