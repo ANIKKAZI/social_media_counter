@@ -1,7 +1,7 @@
-/* Design: Toronto Puzzle – the skyline jigsaw completes whenever the trusted count goes up, then resets. */
 import React, { useEffect, useRef, useState } from 'react';
 import InstagramPuzzleCounter from '../components/puzzle/InstagramPuzzleCounter';
 import { ProfileAvatar, GoogleIcon } from '../components/shared';
+import useActivitySession from '../hooks/useActivitySession';
 
 export const COMPLETED_DISPLAY_MS = 10_000;
 
@@ -9,35 +9,27 @@ const GOOGLE_COPY = {
   label: 'Reviews',
   headline: 'Review us on Google',
   callToAction: 'SCAN TO REVIEW AND COMPLETE THE PUZZLE',
-  qrLabel: 'QR code that opens our Google review page',
+  qrLabel: 'QR code to start the puzzle and open our Google review page',
   statusText: {
-    incomplete: 'Puzzle in progress — waiting for the next review',
-    completed: 'Puzzle complete — thank you for the review!',
-    error: 'We could not confirm the review. Please try again.',
+    incomplete: 'Puzzle in progress — scan to play',
+    completed: 'Puzzle complete — thank you for playing!',
+    error: 'The activity is unavailable. Please try again.',
   },
 };
 
-export default function DesignTorontoPuzzle({ followers, username, profilePictureUrl, platform = 'instagram', platformLabel, googleReviewUrl }) {
+export default function DesignTorontoPuzzle({ followers, username, profilePictureUrl, platform = 'instagram', platformLabel, onActivityBusyChange }) {
   const isGoogle = platform === 'google';
   const [isCompleted, setIsCompleted] = useState(false);
-  const previousCount = useRef(null);
   const resetTimer = useRef(null);
 
-  // Only a count increase reported by the backend completes the puzzle; a QR scan alone never does.
-  useEffect(() => {
-    const previous = previousCount.current;
-    previousCount.current = followers;
-    if (typeof followers !== 'number' || typeof previous !== 'number' || previous <= 0 || followers <= previous) return;
+  const { qrUrl, error } = useActivitySession('puzzle', platform, !isCompleted, () => {
+    onActivityBusyChange?.(true);
     setIsCompleted(true);
     clearTimeout(resetTimer.current);
-    resetTimer.current = setTimeout(() => setIsCompleted(false), COMPLETED_DISPLAY_MS);
-  }, [followers]);
+    resetTimer.current = setTimeout(() => { setIsCompleted(false); onActivityBusyChange?.(false); }, COMPLETED_DISPLAY_MS);
+  });
 
-  useEffect(() => () => clearTimeout(resetTimer.current), []);
-
-  const qrUrl = isGoogle
-    ? googleReviewUrl || 'https://g.page/r/google-review'
-    : `https://instagram.com/${username}`;
+  useEffect(() => () => { clearTimeout(resetTimer.current); onActivityBusyChange?.(false); }, [onActivityBusyChange]);
 
   const header = (
     <>
@@ -51,7 +43,8 @@ export default function DesignTorontoPuzzle({ followers, username, profilePictur
     <InstagramPuzzleCounter
       followerCount={followers}
       instagramUrl={qrUrl}
-      isFollowVerified={isCompleted}
+      isCompleted={isCompleted}
+      status={error && !isCompleted ? 'error' : undefined}
       header={header}
       copy={isGoogle ? GOOGLE_COPY : undefined}
     />

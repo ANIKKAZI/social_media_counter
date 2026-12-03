@@ -1,7 +1,7 @@
 {$DOMAIN} {
 	encode gzip
 	reverse_proxy app:4000 {
-		# Keep the live follower stream (SSE) flowing instead of buffering it
-		flush_interval -1
+		# Flush SSE promptly while still cancelling upstream requests on disconnect.
+		flush_interval 100ms
 	}
 }

@@ -126,6 +126,16 @@ export default function GoogleReviews({ config, onBack }) {
   const [showPanel, setShowPanel] = useState(false);
   const [visible, setVisible] = useState(true);
   const timer = useRef(null);
+  const activityBusy = useRef(false);
+  const rotationTransition = useRef(null);
+  const onActivityBusyChange = useCallback((busy) => {
+    activityBusy.current = busy;
+    if (busy && rotationTransition.current) {
+      clearTimeout(rotationTransition.current);
+      rotationTransition.current = null;
+      setVisible(true);
+    }
+  }, []);
   const googleData = useGoogleReviews(config);
 
   const switchTo = useCallback((index) => {
@@ -143,14 +153,19 @@ export default function GoogleReviews({ config, onBack }) {
     }
 
     timer.current = setInterval(() => {
+      if (activityBusy.current) return;
       setVisible(false);
-      setTimeout(() => {
+      rotationTransition.current = setTimeout(() => {
+        rotationTransition.current = null;
         setActiveIndex((prev) => (prev + 1) % designs.length);
         setVisible(true);
       }, 400);
     }, interval * 1000);
 
-    return () => clearInterval(timer.current);
+    return () => {
+      clearInterval(timer.current);
+      if (rotationTransition.current) { clearTimeout(rotationTransition.current); rotationTransition.current = null; setVisible(true); }
+    };
   }, [autoRotate, interval]);
 
   const toggleFullscreen = () => {
@@ -181,6 +196,7 @@ export default function GoogleReviews({ config, onBack }) {
           platformLabel="Google Reviews"
           googleReviewUrl={config?.googleReviewUrl}
           spinConfig={config}
+          onActivityBusyChange={onActivityBusyChange}
         />
       </div>
 

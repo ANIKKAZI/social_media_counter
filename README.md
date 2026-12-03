@@ -20,6 +20,14 @@ Viral Counters is an installable web app (PWA) for Instagram follower and Google
 
 The React app is in `src/`, the server and CLI are in `server/`, and Docker Compose and Caddy provide deployment and HTTPS. The SQLite database is in the persistent `counters-data` Docker volume.
 
+### Promotional activities
+
+Follower and review counts remain independent of promotions: count changes never start a wheel or puzzle. On the Spin to Win and Toronto Puzzle designs, each screen displays a short-lived, single-use QR code for its own active session. Scanning it immediately starts that activity on that screen and opens the configured social profile or review page on the phone. The QR refreshes after use or expiry; a disconnected display cannot accept a scan. Sessions are held in server memory and expire on restart.
+
+The Toronto Puzzle currently plays a completion animation on scan; it is not an interactive puzzle. Auto-rotation pauses while an activity is showing.
+
+Scanning does **not** verify a follow or review, and a copied QR can be used remotely until it expires. Link preview or security scanners that open the QR URL can also consume it and start the activity. Do not describe the activity as a verified follow or as proof of in-store presence. Wheel rewards are shown briefly on the display for staff to handle; there is no app-based redemption, durable reward record, or reliable per-customer spin limit. `SPIN_LIMIT_PER_CUSTOMER` is not enforced. Use staff supervision if these limitations matter.
+
 ## Run locally (Windows)
 
 You need [Node.js](https://nodejs.org/) 22.13 or newer and npm. Docker is not required. Open PowerShell in the project folder:

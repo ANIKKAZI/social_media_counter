@@ -3,16 +3,19 @@ import { act, render, screen } from '@testing-library/react';
 import InstagramPuzzleCounter, { resolvePuzzleStatus } from './InstagramPuzzleCounter';
 import DesignTorontoPuzzle, { COMPLETED_DISPLAY_MS } from '../../designs/DesignTorontoPuzzle';
 import { getCountScale } from './FollowerOverlay';
+import useActivitySession from '../../hooks/useActivitySession';
+
+jest.mock('../../hooks/useActivitySession');
 
 describe('resolvePuzzleStatus', () => {
-  it('stays incomplete unless the follow is verified', () => {
+  it('stays incomplete unless the activity is completed', () => {
     expect(resolvePuzzleStatus({})).toBe('incomplete');
-    expect(resolvePuzzleStatus({ isFollowVerified: true })).toBe('completed');
+    expect(resolvePuzzleStatus({ isCompleted: true })).toBe('completed');
   });
 
   it('lets an explicit status win', () => {
-    expect(resolvePuzzleStatus({ status: 'verifying', isFollowVerified: true })).toBe('verifying');
-    expect(resolvePuzzleStatus({ status: 'bogus', isFollowVerified: false })).toBe('incomplete');
+    expect(resolvePuzzleStatus({ status: 'verifying', isCompleted: true })).toBe('verifying');
+    expect(resolvePuzzleStatus({ status: 'bogus', isCompleted: false })).toBe('incomplete');
   });
 });
 
@@ -29,14 +32,14 @@ describe('InstagramPuzzleCounter', () => {
     );
     expect(screen.getByText('Followers')).toBeInTheDocument();
     expect(screen.getByText('SCAN TO FOLLOW AND COMPLETE THE PUZZLE')).toBeInTheDocument();
-    expect(screen.getByText(/waiting for the next follower/i)).toBeInTheDocument();
+    expect(screen.getByText(/scan to play/i)).toBeInTheDocument();
     expect(container.querySelector('svg title').textContent).toMatch(/Instagram/);
     expect(container.querySelector('.tp-root').dataset.status).toBe('incomplete');
   });
 
-  it('shows the completed state only when verified', () => {
+  it('shows the completed state when the activity completes', () => {
     const { container } = render(
-      <InstagramPuzzleCounter followerCount={736} instagramUrl="https://instagram.com/shop" isFollowVerified />
+      <InstagramPuzzleCounter followerCount={736} instagramUrl="https://instagram.com/shop" isCompleted />
     );
     expect(container.querySelector('.tp-root').dataset.status).toBe('completed');
     expect(screen.getByText(/Puzzle complete/i)).toBeInTheDocument();
@@ -45,15 +48,24 @@ describe('InstagramPuzzleCounter', () => {
 });
 
 describe('DesignTorontoPuzzle', () => {
-  beforeEach(() => jest.useFakeTimers());
+  let onScan;
+  beforeEach(() => {
+    jest.useFakeTimers();
+    useActivitySession.mockImplementation((activity, platform, enabled, callback) => {
+      onScan = callback;
+      return { qrUrl: enabled ? 'https://example.com/activity/session' : '', error: '' };
+    });
+  });
   afterEach(() => jest.useRealTimers());
 
-  it('completes on a count increase, hides the call to action, then resets after 10 seconds', () => {
+  it('ignores count increases and completes on a scan, then resets after 10 seconds', () => {
     const { container, rerender } = render(<DesignTorontoPuzzle followers={735} username="shop" />);
     const status = () => container.querySelector('.tp-root').dataset.status;
     expect(status()).toBe('incomplete');
 
     rerender(<DesignTorontoPuzzle followers={736} username="shop" />);
+    expect(status()).toBe('incomplete');
+    act(() => onScan());
     expect(status()).toBe('completed');
     expect(screen.queryByText(/SCAN TO FOLLOW/)).not.toBeInTheDocument();
 
@@ -69,8 +81,10 @@ describe('DesignTorontoPuzzle', () => {
     const { rerender } = render(<DesignTorontoPuzzle followers={50} username="Shop" platform="google" />);
     expect(screen.getByText('SCAN TO REVIEW AND COMPLETE THE PUZZLE')).toBeInTheDocument();
     rerender(<DesignTorontoPuzzle followers={51} username="Shop" platform="google" />);
+    expect(screen.getByText('SCAN TO REVIEW AND COMPLETE THE PUZZLE')).toBeInTheDocument();
+    act(() => onScan());
     expect(screen.queryByText(/SCAN TO REVIEW/)).not.toBeInTheDocument();
-    expect(screen.getByText(/thank you for the review/i)).toBeInTheDocument();
+    expect(screen.getByText(/thank you for playing/i)).toBeInTheDocument();
   });
 
   it('does not complete on the first value or a decrease', () => {

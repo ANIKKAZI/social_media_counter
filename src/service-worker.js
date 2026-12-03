@@ -11,7 +11,7 @@ precacheAndRoute(self.__WB_MANIFEST);
 // Page loads go to the network first: the server fills in each business's manifest and install name.
 // If the server is unreachable, fall back to the cached shell (it then shows its own offline message).
 registerRoute(
-  ({ request, url }) => request.mode === 'navigate' && !url.pathname.startsWith('/api/'),
+  ({ request, url }) => request.mode === 'navigate' && !url.pathname.startsWith('/api/') && !url.pathname.startsWith('/activity/'),
   async ({ request }) => {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 5000);

@@ -41,7 +41,7 @@ export default function FollowerOverlay({
           <div className="tp-label">{label}</div>
         </div>
         <div className="tp-qr">
-          <QRCodeSVG
+          {qrValue ? <QRCodeSVG
             value={qrValue}
             size={256}
             level="M"
@@ -50,7 +50,7 @@ export default function FollowerOverlay({
             bgColor="#ffffff"
             title={qrLabel}
             style={{ width: '100%', height: '100%', display: 'block' }}
-          />
+          /> : <span role="status">QR code unavailable</span>}
         </div>
       </div>
       {showCallToAction && <div className="tp-cta">{callToAction}</div>}

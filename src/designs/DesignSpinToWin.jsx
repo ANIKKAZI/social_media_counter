@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { InstagramIcon } from '../components/shared';
+import useActivitySession from '../hooks/useActivitySession';
 import './spin-to-win.css';
 
 export const DEFAULT_SPIN_REWARDS = [
@@ -15,8 +16,8 @@ export const DEFAULT_SPIN_REWARDS = [
 ];
 
 export const DEFAULT_SPIN_CONFIG = {
-  callToAction: 'Follow us or share a review to play',
-  redemption: 'Show this screen to a team member to redeem. Valid for 30 days.',
+  callToAction: 'Scan to play, then follow us or share a review',
+  redemption: 'Show this screen to a team member to redeem.',
   spinCampaignEnabled: true,
   spinCampaignStart: '',
   spinCampaignEnd: '',
@@ -70,28 +71,26 @@ function PrizeWheel({ rewards, rotation, spinning }) {
   </div>;
 }
 
-export default function DesignSpinToWin({ followers = 0, username, profilePictureUrl, platform = 'instagram', googleReviewUrl, rating, spinConfig }) {
+export default function DesignSpinToWin({ followers = 0, username, profilePictureUrl, platform = 'instagram', rating, spinConfig, onActivityBusyChange }) {
   const config = { ...DEFAULT_SPIN_CONFIG, ...(spinConfig || {}) };
   const [spinning, setSpinning] = useState(false);
   const [rotation, setRotation] = useState(0);
   const [result, setResult] = useState(null);
   const [confetti, setConfetti] = useState(false);
-  const previousCount = useRef(null);
   const spinState = useRef({ spinning: false, rotation: 0 });
-  const spinRef = useRef(null);
   const resultTimer = useRef(null);
   const spinTimer = useRef(null);
-  const rewards = useMemo(() => config.rewards || DEFAULT_SPIN_CONFIG.rewards, [config.rewards]);
+  const rewards = useMemo(() => config.spinRewards || config.rewards || DEFAULT_SPIN_CONFIG.rewards, [config.spinRewards, config.rewards]);
   const activeRewards = rewards.map((r, index) => ({ ...r, index })).filter(r => r.active && r.label.trim());
   const cleanUsername = (username || '').replace(/^@/, '');
   const businessLabel = platform === 'google' ? (username || 'Google Business') : `@${cleanUsername}`;
-  const destination = platform === 'google' ? (googleReviewUrl || 'https://www.google.com/maps') : `https://instagram.com/${cleanUsername}`;
   const countLabel = platform === 'google' ? 'REVIEWS' : 'FOLLOWERS';
   const countValue = Number(followers || 0).toLocaleString();
   const campaignActive = config.spinCampaignEnabled !== false && (!config.spinCampaignStart || Date.now() >= new Date(config.spinCampaignStart).getTime()) && (!config.spinCampaignEnd || Date.now() <= new Date(config.spinCampaignEnd).getTime());
   const spin = () => {
     if (!campaignActive || spinState.current.spinning || !activeRewards.length) return;
     const prize = activeRewards[randomIndex(activeRewards.length)];
+    onActivityBusyChange?.(true);
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     // Segment centres are 45° apart; the pointer sits at twelve o'clock.
     const target = ((360 - ((prize.index + 0.5) * 45)) % 360 + 360) % 360;
@@ -107,35 +106,30 @@ export default function DesignSpinToWin({ followers = 0, username, profilePictur
       setSpinning(false);
       setResult(prize);
       if (prize.label !== 'TRY AGAIN') setConfetti(true);
-      resultTimer.current = window.setTimeout(() => { setResult(null); setConfetti(false); }, 4000);
+      resultTimer.current = window.setTimeout(() => { setResult(null); setConfetti(false); onActivityBusyChange?.(false); }, 15_000);
     }, reduced ? 50 : 5200);
   };
-  spinRef.current = spin;
-  useEffect(() => {
-    const current = Number(followers) || 0;
-    const previous = previousCount.current;
-    previousCount.current = current;
-    if (previous !== null && current > previous) spinRef.current();
-  }, [followers]);
+  const { qrUrl, error } = useActivitySession('spin', platform, campaignActive && activeRewards.length > 0 && !spinning && !result, spin);
 
   useEffect(() => () => {
     window.clearTimeout(spinTimer.current);
     window.clearTimeout(resultTimer.current);
-  }, []);
+    onActivityBusyChange?.(false);
+  }, [onActivityBusyChange]);
   return <main className="stw-page">
     <div className="stw-atmosphere" aria-hidden="true"><i/><i/><i/><i/><i/><i/><i/><i/></div>
     <header className="stw-brand">{platform === 'instagram' && profilePictureUrl ? <img className="stw-avatar" src={profilePictureUrl} alt="" referrerPolicy="no-referrer" onError={event => { event.currentTarget.style.display = 'none'; event.currentTarget.nextSibling.style.display = 'grid'; }} /> : null}<div className="stw-logo" style={{ display: platform === 'instagram' && profilePictureUrl ? 'none' : 'grid' }}>{platform === 'google' ? 'G' : <InstagramIcon size={26} color="#d946c5" />}</div><div className="stw-business"><strong>{businessLabel}</strong><span>FOLLOW&nbsp; • &nbsp;SHARE&nbsp; • &nbsp;WIN</span></div><div className="stw-live-count" aria-label={`${countValue} ${countLabel.toLowerCase()}`}><strong>{countValue}</strong><span>{platform === 'google' && rating ? `${Number(rating).toFixed(1)} ★  ·  ` : ''}{countLabel}</span></div></header>
     <section className="stw-main">
       <div className="stw-wheel-column"><div className="stw-campaign-tag"><b/> {businessLabel} <span>•</span> SPIN &amp; WIN</div>
         <PrizeWheel rewards={rewards} rotation={rotation} spinning={spinning} />
-        <p className="stw-status" aria-live="polite">{!campaignActive ? 'This spin campaign is currently unavailable.' : spinning ? 'New activity detected — spinning your reward…' : result ? 'Reward revealed — congratulations!' : 'A new follow or review unlocks an automatic spin'}</p>
+        <p className="stw-status" aria-live="polite">{!campaignActive || !activeRewards.length ? 'This spin campaign is currently unavailable.' : error || (spinning ? 'Scan received — spinning your reward…' : result ? 'Reward revealed — congratulations!' : 'Scan the QR code to spin')}</p>
       </div>
-      <aside className="stw-qr-card"><div className="stw-qr-frame"><QRCodeSVG value={destination} size={190} level="H" includeMargin fgColor="#080a1a" bgColor="#fff" /></div>
-        <h1>SCAN TO FOLLOW<br/>&amp; UNLOCK YOUR SPIN</h1><div className="stw-divider"><i/><i/><i/></div><p>{config.callToAction}</p>
-        <small className="stw-verification">A new verified count update triggers the spin automatically.</small>
+      <aside className="stw-qr-card"><div className="stw-qr-frame">{qrUrl ? <QRCodeSVG value={qrUrl} size={190} level="H" includeMargin fgColor="#080a1a" bgColor="#fff" /> : <span>QR code unavailable</span>}</div>
+        <h1>SCAN TO PLAY<br/>&amp; VISIT OUR PAGE</h1><div className="stw-divider"><i/><i/><i/></div><p>{config.spinCallToAction || config.callToAction}</p>
+        <small className="stw-verification">Scanning starts the spin and opens our social page. Follows and reviews are not verified.</small>
       </aside>
     </section>
     <footer className="stw-footer"><div className="stw-next"><span>♧</span> Your next reward is one spin away</div><div className="stw-viral"><b>▮▮▮</b> VIRAL COUNTERS</div></footer>
-    {result && <div className="stw-result-toast" role="status" aria-live="assertive"><section className="stw-result" aria-labelledby="stw-result-title">{confetti && <div className="stw-confetti" aria-hidden="true">{Array.from({ length: 32 }, (_, i) => <i key={i} style={{ '--i': i }} />)}</div>}<div className="stw-result-icon">{result.label === 'TRY AGAIN' ? '↻' : '✦'}</div><small>{result.label === 'TRY AGAIN' ? 'THANKS FOR PLAYING' : 'YOUR REWARD'}</small><h2 id="stw-result-title">{result.label}</h2><p>{result.description}</p><div className="stw-toast-timer"><i/></div></section></div>}
+    {result && <div className="stw-result-toast" role="status" aria-live="assertive"><section className="stw-result" aria-labelledby="stw-result-title">{confetti && <div className="stw-confetti" aria-hidden="true">{Array.from({ length: 32 }, (_, i) => <i key={i} style={{ '--i': i }} />)}</div>}<div className="stw-result-icon">{result.label === 'TRY AGAIN' ? '↻' : '✦'}</div><small>{result.label === 'TRY AGAIN' ? 'THANKS FOR PLAYING' : 'YOUR REWARD'}</small><h2 id="stw-result-title">{result.label}</h2><p>{result.description}</p>{result.label !== 'TRY AGAIN' && <p className="stw-redemption">{config.spinRedemptionInstructions || config.redemption}</p>}<div className="stw-toast-timer"><i style={{ animationDuration: '15s' }}/></div></section></div>}
   </main>;
 }

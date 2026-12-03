@@ -17,27 +17,25 @@ const DEFAULT_COPY = {
   label: 'Followers',
   callToAction: 'SCAN TO FOLLOW AND COMPLETE THE PUZZLE',
   headline: 'Follow us on Instagram',
-  qrLabel: 'QR code that opens our Instagram profile',
+  qrLabel: 'QR code to start the puzzle and open our Instagram profile',
   artAlt: 'Toronto night skyline with the CN Tower, built as a jigsaw puzzle',
   statusText: {
-    incomplete: 'Puzzle in progress — waiting for the next follower',
+    incomplete: 'Puzzle in progress — scan to play',
     verifying: 'Verifying…',
-    completed: 'Puzzle complete — thank you for following!',
-    error: 'We could not confirm the follow. Please try again.',
+    completed: 'Puzzle complete — thank you for playing!',
+    error: 'The activity is unavailable. Please try again.',
   },
 };
 
-/* Completion is never inferred from a QR scan: an explicit status wins, otherwise the
-   caller must pass a verified flag (e.g. the trusted backend count went up). */
-export function resolvePuzzleStatus({ status, isFollowVerified }) {
+export function resolvePuzzleStatus({ status, isCompleted }) {
   if (Object.values(PUZZLE_STATUS).includes(status)) return status;
-  return isFollowVerified ? PUZZLE_STATUS.COMPLETED : PUZZLE_STATUS.INCOMPLETE;
+  return isCompleted ? PUZZLE_STATUS.COMPLETED : PUZZLE_STATUS.INCOMPLETE;
 }
 
 export default function InstagramPuzzleCounter({
   followerCount,
   instagramUrl,
-  isFollowVerified = false,
+  isCompleted = false,
   status,
   incompleteImage = defaultIncompleteImage,
   completedImage = defaultCompletedImage,
@@ -45,7 +43,7 @@ export default function InstagramPuzzleCounter({
   copy,
 }) {
   const text = { ...DEFAULT_COPY, ...copy, statusText: { ...DEFAULT_COPY.statusText, ...copy?.statusText } };
-  const resolved = resolvePuzzleStatus({ status, isFollowVerified });
+  const resolved = resolvePuzzleStatus({ status, isCompleted });
   const isComplete = resolved === PUZZLE_STATUS.COMPLETED;
   const isWide = useMediaQuery('(min-aspect-ratio: 8/5)');
   const variant = isWide ? 'band' : 'split';

@@ -7,6 +7,7 @@ const { openDb, createTenantStore } = require('./db');
 const { createRuntime } = require('./runtime');
 const { createPinLimiter } = require('./pinLimiter');
 const { buildPublicConfig } = require('./settings');
+const { ActivityError, createActivities } = require('./activities');
 
 const rootDir = path.join(__dirname, '..');
 const DISPLAY_ROUTE = /^\/d\/([A-Za-z0-9_-]{16,64})(\/.*)?$/;
@@ -37,6 +38,7 @@ function createApp({ env, db, vault, fetchImpl = fetch, buildDir = path.join(roo
     googleCacheMs: Number(env.GOOGLE_POLL_INTERVAL_MS || 300_000),
     heartbeatMs: Number(env.SSE_HEARTBEAT_INTERVAL_MS || 15_000),
   });
+  const activities = createActivities({ tenants, runtime });
   const pinLimiter = createPinLimiter();
   const indexHtmlPath = path.join(buildDir, 'index.html');
 
@@ -112,9 +114,30 @@ function createApp({ env, db, vault, fetchImpl = fetch, buildDir = path.join(roo
   async function handleApi(request, response, tenant, base, name) {
     if (name === 'session' && request.method === 'GET') return sendJson(response, 200, { name: tenant.name, authenticated: isAuthenticated(request, tenant) });
     if (name === 'auth' && request.method === 'POST') return handleAuth(request, response, tenant, base);
+    if (name === 'activity' && request.method === 'POST') {
+      if (!isAuthenticated(request, tenant)) return sendJson(response, 401, { error: 'PIN required.', code: 'pin_required' });
+      if (!/^application\/json(?:\s*;|$)/i.test(request.headers['content-type'] || '')) return sendJson(response, 415, { error: 'JSON required.' });
+      let body;
+      try { body = await readJsonBody(request); } catch (error) { return sendJson(response, 400, { error: error.message }); }
+      try {
+        const token = await activities.create(tenant, body.activity, body.platform);
+        return sendJson(response, 201, { token });
+      } catch (error) {
+        if (!(error instanceof ActivityError)) throw error;
+        return sendJson(response, 400, { error: error.message });
+      }
+    }
     if (request.method !== 'GET') return sendJson(response, 405, { error: 'Method not allowed' });
     if (!isAuthenticated(request, tenant)) return sendJson(response, 401, { error: 'PIN required.', code: 'pin_required' });
 
+    if (name.startsWith('activity-events/')) {
+      const token = name.slice('activity-events/'.length);
+      if (!activities.connect(token, tenant, response)) return sendJson(response, 404, { error: 'Activity session expired.' });
+      response.writeHead(200, baseHeaders({ 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no', 'Content-Encoding': 'identity' }));
+      response.flushHeaders?.();
+      response.write(': connected\n\n');
+      return undefined;
+    }
     if (name === 'config') return sendJson(response, 200, buildPublicConfig(tenant.settings_json, frontendPollMs));
     if (name === 'followers') {
       const { profile, error } = await runtime.getFollowers(tenant);
@@ -197,6 +220,15 @@ function createApp({ env, db, vault, fetchImpl = fetch, buildDir = path.join(roo
     let url;
     try { url = new URL(request.url, 'http://localhost'); } catch (_) { return sendJson(response, 400, { error: 'Bad request' }); }
     if (url.pathname === '/api/health') return sendJson(response, 200, { ok: true, displays: tenants.list().filter(t => t.status === 'active').length });
+    const scan = url.pathname.match(/^\/activity\/([A-Za-z0-9_-]{43})$/);
+    if (scan) {
+      if (request.method !== 'GET') return sendJson(response, 405, { error: 'Method not allowed' });
+      const destination = activities.scan(scan[1]);
+      if (!destination) return sendJson(response, 410, { error: 'This activity QR code has expired. Scan the current code on the display.' });
+      response.writeHead(302, baseHeaders({ Location: destination, 'Cache-Control': 'no-store' }));
+      response.end();
+      return undefined;
+    }
 
     const match = url.pathname.match(DISPLAY_ROUTE);
     if (!match) return url.pathname.startsWith('/api/') ? sendJson(response, 404, { error: 'Not found' }) : serveStatic(url.pathname, response);
@@ -222,7 +254,7 @@ function createApp({ env, db, vault, fetchImpl = fetch, buildDir = path.join(roo
       else response.end();
     });
   });
-  server.on('close', () => runtime.stop());
+  server.on('close', () => { activities.stop(); runtime.stop(); });
   if (startTimers) runtime.start();
 
   return { server, runtime, tenants };

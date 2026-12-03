@@ -34,3 +34,9 @@ export async function fetchInstagramProfile() {
 export const fetchGoogleReviews = () => callApi('google-reviews');
 
 export const fetchRuntimeConfig = () => callApi('config');
+
+export const createActivitySession = (activity, platform) => callApi('activity', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ activity, platform }),
+});

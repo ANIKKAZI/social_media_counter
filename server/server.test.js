@@ -165,3 +165,101 @@ test('tenant store finds by id or key', () => {
   assert.equal(store.find(String(tenant.id)).name, 'X');
   assert.equal(store.find(tenant.display_key).id, tenant.id);
 });
+
+test('one-use scan sessions deliver only to their own display and never follow count updates', async t => {
+  const fetchImpl = async () => ({ ok: true, status: 200, json: async () => ({ id: '1', username: 'shop', followers_count: 100 }) });
+  const { origin, addTenant, login } = await setup(t, { fetchImpl });
+  const tenant = addTenant('Cafe', 'tokenA');
+  const other = addTenant('Other', 'tokenB');
+  const { cookie } = await login(tenant);
+  const otherCookie = (await login(other)).cookie;
+  const base = `${origin}/d/${tenant.display_key}/api`;
+  const create = async activity => {
+    const response = await fetch(`${base}/activity`, {
+      method: 'POST', headers: { Cookie: cookie, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ activity, platform: 'instagram' }),
+    });
+    assert.equal(response.status, 201);
+    return (await response.json()).token;
+  };
+  assert.equal((await fetch(`${base}/activity`, { method: 'POST' })).status, 401);
+  const a = await create('spin');
+  const b = await create('puzzle');
+  assert.notEqual(a, b);
+  const otherEvents = `${origin}/d/${other.display_key}/api/activity-events/${a}`;
+  assert.equal((await fetch(otherEvents, { headers: { Cookie: otherCookie } })).status, 404);
+  const stream = async token => {
+    const response = await fetch(`${base}/activity-events/${token}`, { headers: { Cookie: cookie } });
+    assert.equal(response.status, 200);
+    const reader = response.body.getReader();
+    await reader.read();
+    return reader;
+  };
+  const readerA = await stream(a);
+  const readerB = await stream(b);
+  const eventB = readerB.read();
+  await fetch(`${base}/followers`, { headers: { Cookie: cookie } });
+  assert.equal(await Promise.race([eventB.then(() => 'event'), new Promise(resolve => setTimeout(() => resolve('none'), 30))]), 'none');
+
+  const scanA = await fetch(`${origin}/activity/${a}`, { redirect: 'manual' });
+  assert.equal(scanA.status, 302);
+  assert.equal(scanA.headers.get('location'), 'https://www.instagram.com/shop/');
+  assert.match(new TextDecoder().decode((await readerA.read()).value), /"activity":"spin"/);
+  assert.equal((await fetch(`${origin}/activity/${a}`, { redirect: 'manual' })).status, 410);
+  assert.equal(await Promise.race([eventB.then(() => 'event'), new Promise(resolve => setTimeout(() => resolve('none'), 30))]), 'none');
+  assert.equal((await fetch(`${origin}/activity/${b}`, { redirect: 'manual' })).status, 302);
+  assert.match(new TextDecoder().decode((await eventB).value), /"activity":"puzzle"/);
+});
+
+test('scan sessions require a connected display and are revoked when tenant access changes', async t => {
+  const { origin, app, addTenant, login } = await setup(t, { fetchImpl: instagramStub([]) });
+  const tenant = addTenant('Cafe', 'tokenA');
+  const { cookie } = await login(tenant);
+  const base = `${origin}/d/${tenant.display_key}/api`;
+  const response = await fetch(`${base}/activity`, {
+    method: 'POST', headers: { Cookie: cookie, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ activity: 'puzzle', platform: 'google' }),
+  });
+  const { token } = await response.json();
+  assert.equal((await fetch(`${origin}/activity/${token}`)).status, 410);
+  const events = await fetch(`${base}/activity-events/${token}`, { headers: { Cookie: cookie } });
+  assert.equal(events.status, 200);
+  app.tenants.update(tenant.id, { session_version: tenant.session_version + 1 });
+  assert.equal((await fetch(`${origin}/activity/${token}`)).status, 410);
+});
+
+test('Google scans redirect to the configured review page and disabled campaigns cannot start', async t => {
+  const { origin, app, addTenant, login } = await setup(t);
+  const tenant = addTenant('Cafe', 'tokenA');
+  app.tenants.update(tenant.id, { settings_json: JSON.stringify({ googleReviewUrl: 'https://example.com/review', spinCampaignEnabled: false }) });
+  const { cookie } = await login(tenant);
+  const base = `${origin}/d/${tenant.display_key}/api`;
+  const create = activity => fetch(`${base}/activity`, {
+    method: 'POST', headers: { Cookie: cookie, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ activity, platform: 'google' }),
+  });
+  assert.equal((await create('spin')).status, 400);
+  const { token } = await (await create('puzzle')).json();
+  const events = await fetch(`${base}/activity-events/${token}`, { headers: { Cookie: cookie } });
+  assert.equal(events.status, 200);
+  const response = await fetch(`${origin}/activity/${token}`, { redirect: 'manual' });
+  assert.equal(response.status, 302);
+  assert.equal(response.headers.get('location'), 'https://example.com/review');
+});
+
+test('a connected activity session cannot be scanned after expiry', async t => {
+  const { origin, addTenant, login } = await setup(t);
+  const tenant = addTenant('Cafe', 'tokenA');
+  const { cookie } = await login(tenant);
+  const base = `${origin}/d/${tenant.display_key}/api`;
+  const response = await fetch(`${base}/activity`, {
+    method: 'POST', headers: { Cookie: cookie, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ activity: 'puzzle', platform: 'google' }),
+  });
+  const { token } = await response.json();
+  const events = await fetch(`${base}/activity-events/${token}`, { headers: { Cookie: cookie } });
+  assert.equal(events.status, 200);
+  const now = Date.now();
+  t.mock.method(Date, 'now', () => now + 90_001);
+  assert.equal((await fetch(`${origin}/activity/${token}`)).status, 410);
+});

@@ -102,6 +102,16 @@ export default function DisplayManager({ followers, todayGrowth, username, profi
 
   const [visible, setVisible] = useState(true);
   const timerRef = useRef(null);
+  const activityBusy = useRef(false);
+  const rotationTransition = useRef(null);
+  const onActivityBusyChange = useCallback((busy) => {
+    activityBusy.current = busy;
+    if (busy && rotationTransition.current) {
+      clearTimeout(rotationTransition.current);
+      rotationTransition.current = null;
+      setVisible(true);
+    }
+  }, []);
 
   const switchTo = useCallback((index) => {
     setVisible(false);
@@ -118,14 +128,19 @@ export default function DisplayManager({ followers, todayGrowth, username, profi
     }
 
     timerRef.current = setInterval(() => {
+      if (activityBusy.current) return;
       setVisible(false);
-      setTimeout(() => {
+      rotationTransition.current = setTimeout(() => {
+        rotationTransition.current = null;
         setActiveIndex((prev) => (prev + 1) % designs.length);
         setVisible(true);
       }, 400);
     }, rotateInterval * 1000);
 
-    return () => clearInterval(timerRef.current);
+    return () => {
+      clearInterval(timerRef.current);
+      if (rotationTransition.current) { clearTimeout(rotationTransition.current); rotationTransition.current = null; setVisible(true); }
+    };
   }, [autoRotate, rotateInterval]);
 
   const toggleFullscreen = () => {
@@ -155,6 +170,7 @@ export default function DisplayManager({ followers, todayGrowth, username, profi
           profilePictureUrl={profilePictureUrl}
           platform="instagram"
           spinConfig={config}
+          onActivityBusyChange={onActivityBusyChange}
         />
       </div>
 
