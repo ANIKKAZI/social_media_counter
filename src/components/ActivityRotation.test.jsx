@@ -5,16 +5,40 @@ import GoogleReviews from './GoogleReviews';
 
 jest.mock('../designs', () => ({
   getAllDesigns: () => [
-    { name: 'Activity', Component: ({ onActivityBusyChange }) => (
+    { id: 'activity', name: 'Activity', Component: ({ onActivityBusyChange }) => (
       <div>
         <button onClick={() => onActivityBusyChange(true)}>Begin activity</button>
         <button onClick={() => onActivityBusyChange(false)}>Finish activity</button>
       </div>
     ) },
-    { name: 'Other', Component: () => <div>Other design</div> },
+    { id: 'other', name: 'Other', Component: () => <div>Other design</div> },
   ],
 }));
-jest.mock('../liveData', () => ({ fetchGoogleReviews: () => Promise.resolve({ reviewCount: 1 }) }));
+jest.mock('../liveData', () => ({ fetchGoogleReviews: () => Promise.resolve({ reviewCount: 1 }), getDisplayBase: () => '/d/test' }));
+
+afterEach(() => window.localStorage.clear());
+
+test.each([
+  ['Instagram', DisplayManager],
+  ['Google', GoogleReviews],
+])('%s remembers the chosen design and auto-rotate settings after a restart', async (name, Component) => {
+  jest.useFakeTimers();
+  const first = render(<Component config={{}} />);
+  await act(async () => {});
+  fireEvent.click(screen.getByText('⚙'));
+  fireEvent.click(screen.getByText(/2\. Other/));
+  act(() => jest.advanceTimersByTime(400));
+  expect(screen.getByText('Other design')).toBeInTheDocument();
+  fireEvent.click(screen.getByText('OFF'));
+  first.unmount();
+
+  render(<Component config={{}} />);
+  await act(async () => {});
+  expect(screen.getByText('Other design')).toBeInTheDocument();
+  fireEvent.click(screen.getByText('⚙'));
+  expect(screen.getByText('ON')).toBeInTheDocument();
+  jest.useRealTimers();
+});
 
 test.each([
   ['Instagram', DisplayManager],

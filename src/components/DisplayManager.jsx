@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { getAllDesigns } from '../designs';
+import usePersistentState from '../hooks/usePersistentState';
 
 const designs = getAllDesigns();
 
@@ -95,10 +96,17 @@ const panelStyles = {
 };
 
 export default function DisplayManager({ followers, todayGrowth, username, profilePictureUrl, onBack, config }) {
-  const [activeIndex, setActiveIndex] = useState(0);
-  const [autoRotate, setAutoRotate] = useState(false);
-  const [rotateInterval, setRotateInterval] = useState(30);
+  const [designId, setDesignId] = usePersistentState('design-instagram', designs[0].id);
+  const [autoRotate, setAutoRotate] = usePersistentState('auto-rotate-instagram', false);
+  const [rotateInterval, setRotateInterval] = usePersistentState('rotate-interval-instagram', 30);
   const [showPanel, setShowPanel] = useState(false);
+  const activeIndex = Math.max(0, designs.findIndex(d => d.id === designId));
+  const setActiveIndex = useCallback((next) => {
+    setDesignId(prev => {
+      const index = typeof next === 'function' ? next(Math.max(0, designs.findIndex(d => d.id === prev))) : next;
+      return designs[index].id;
+    });
+  }, [setDesignId]);
 
   const [visible, setVisible] = useState(true);
   const timerRef = useRef(null);
@@ -119,7 +127,7 @@ export default function DisplayManager({ followers, todayGrowth, username, profi
       setActiveIndex(index);
       setVisible(true);
     }, 400);
-  }, []);
+  }, [setActiveIndex]);
 
   useEffect(() => {
     if (!autoRotate) {
@@ -141,7 +149,7 @@ export default function DisplayManager({ followers, todayGrowth, username, profi
       clearInterval(timerRef.current);
       if (rotationTransition.current) { clearTimeout(rotationTransition.current); rotationTransition.current = null; setVisible(true); }
     };
-  }, [autoRotate, rotateInterval]);
+  }, [autoRotate, rotateInterval, setActiveIndex]);
 
   const toggleFullscreen = () => {
     if (!document.fullscreenElement) {

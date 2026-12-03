@@ -8,6 +8,7 @@ Viral Counters is an installable web app (PWA) for Instagram follower and Google
 - **Changed a customer's token?** See [Update a tenant from its file](#update-a-tenant-from-its-file).
 - **Want to run it on your computer?** See [Run locally](#run-locally-windows).
 - **Setting up a new VPS or moving servers?** See [VPS setup](#vps-setup) and [Move to a new VPS](#move-to-a-new-vps).
+- **Deploying code changes?** See [Updating the application](#updating-the-application).
 
 **You do not need to log in or restart Docker every day.** Leave the services running when customers need their displays. They continue running after you exit SSH. Check backups and token errors periodically, and act when a token, customer or deployment needs attention.
 
@@ -22,9 +23,21 @@ The React app is in `src/`, the server and CLI are in `server/`, and Docker Comp
 
 ### Promotional activities
 
-Follower and review counts remain independent of promotions: count changes never start a wheel or puzzle. On the Spin to Win and Toronto Puzzle designs, each screen displays a short-lived, single-use QR code for its own active session. Scanning it immediately starts that activity on that screen and opens the configured social profile or review page on the phone. The QR refreshes after use or expiry; a disconnected display cannot accept a scan. Sessions are held in server memory and expire on restart.
+Follower and review counts remain independent of promotions: count changes never start a wheel or puzzle. On the Spin to Win and Toronto Puzzle designs, each screen displays a single-use QR code for its own active session. Scanning it sends the phone straight to the configured Instagram profile or Google review page and tells that screen to start its activity. Sessions are held in server memory and are lost on restart; displays reconnect and show a new QR automatically.
 
-The Toronto Puzzle currently plays a completion animation on scan; it is not an interactive puzzle. Auto-rotation pauses while an activity is showing.
+How a scan plays out on the display:
+
+- **Delay:** the activity starts about 10 seconds after the scan (`SCAN_DELAY_MS` in `src/hooks/useScanQueue.js`), so the customer can reach the social page and look back at the display. The server cannot tell when the phone actually arrives, so this is a fixed delay.
+- **Result time:** the wheel result stays up for 20 seconds (`RESULT_MS` in `src/designs/DesignSpinToWin.jsx`); the puzzle stays complete for 10 seconds.
+- **Queue:** the QR stays visible during an activity. Up to three scans made meanwhile wait and play one after another; further scans still reach the social page but do not play.
+- **Rotation:** a new QR replaces the old one every 60 seconds, and the old one keeps working for another 30 seconds. After a scan the next QR appears immediately.
+- **Late or repeated scans:** a QR that was already used, has expired, or whose display disconnected still sends the phone to the social page, but does not trigger an activity. Only a code the server has never seen (for example after a restart) shows an "no longer active" page.
+
+The Toronto Puzzle currently plays a completion animation on scan; it is not an interactive puzzle. Auto-rotation pauses while an activity is waiting or showing.
+
+Each display remembers its platform choice, selected design and auto-rotate settings in the browser's local storage, per display link, so a restarted tablet only needs the tap on the start screen (browsers require a tap for fullscreen). "Back to Platforms" clears the saved platform so the choice is shown again.
+
+The phone or scanner app, not this app, decides whether opening Instagram shows a confirmation prompt or opens the app directly. The QR points to this server first so the scan can be tied to the display; that cannot be bypassed while keeping the display-specific trigger.
 
 Scanning does **not** verify a follow or review, and a copied QR can be used remotely until it expires. Link preview or security scanners that open the QR URL can also consume it and start the activity. Do not describe the activity as a verified follow or as proof of in-store presence. Wheel rewards are shown briefly on the display for staff to handle; there is no app-based redemption, durable reward record, or reliable per-customer spin limit. `SPIN_LIMIT_PER_CUSTOMER` is not enforced. Use staff supervision if these limitations matter.
 
@@ -385,13 +398,50 @@ The restore procedure should be rehearsed on a separate test VPS before relying 
 
 ## Updating the application
 
-Back up first, then update the same branch and rebuild:
+1. On your computer, commit your changes and push the branch used by the VPS. A local commit alone is not available to the VPS:
 
-```bash
-cd ~/social_media_counter
-git pull --ff-only
-docker compose --env-file server.env up -d --build
-docker compose --env-file server.env ps
-```
+   ```powershell
+   git branch --show-current
+   git push
+   ```
 
-Check the health endpoint and a tenant display afterward. Installed PWAs check for updates, but delivery can depend on the device and browser.
+   The documented deployment branch is `pogressive_web_app`. If `git push` reports that the branch has no upstream, follow Git's suggested command or check which branch should be deployed.
+
+2. Connect to the VPS. Run the following commands one at a time and stop if any fails:
+
+   ```bash
+   ssh deploy@2.25.136.121
+   cd ~/social_media_counter
+   git status --short --branch
+   ```
+
+   Confirm this is the intended branch and check for local changes. If there are conflicting changes, stop and investigate rather than overwriting them.
+
+3. Back up the running application's database, pull the pushed commits, and rebuild the services:
+
+   ```bash
+   docker compose --env-file server.env exec -T app node server/cli.js backup
+   git pull --ff-only
+   docker compose --env-file server.env up -d --build
+   ```
+
+   The backup remains in the Docker data volume; follow [Backups](#backups) to copy it off the server. Rebuilding restarts the app and briefly interrupts displays and active promotional sessions.
+
+   **You do not need to recreate tenants after rebuilding.** Their records, links, PINs and encrypted credentials remain in the `counters-data` Docker volume. Keep that volume and the existing `server.env`, especially its `MASTER_KEY`. Do not run `docker compose down -v`: it deletes the volumes, including tenant data.
+
+4. If `Caddyfile` changed, recreate Caddy so it loads the updated file:
+
+   ```bash
+   docker compose --env-file server.env up -d --force-recreate --no-deps caddy
+   ```
+
+   This briefly interrupts HTTPS connections.
+
+5. Check the services and health endpoint, then open a customer display and test the changed features:
+
+   ```bash
+   docker compose --env-file server.env ps
+   curl https://viralcounters.tech/api/health
+   ```
+
+   The health endpoint does not verify customer API credentials. Installed PWAs check for updates hourly; reopening the app can help load the update sooner. Delivery can depend on the device and browser.

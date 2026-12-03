@@ -223,9 +223,13 @@ function createApp({ env, db, vault, fetchImpl = fetch, buildDir = path.join(roo
     const scan = url.pathname.match(/^\/activity\/([A-Za-z0-9_-]{43})$/);
     if (scan) {
       if (request.method !== 'GET') return sendJson(response, 405, { error: 'Method not allowed' });
-      const destination = activities.scan(scan[1]);
-      if (!destination) return sendJson(response, 410, { error: 'This activity QR code has expired. Scan the current code on the display.' });
-      response.writeHead(302, baseHeaders({ Location: destination, 'Cache-Control': 'no-store' }));
+      const result = activities.scan(scan[1]);
+      if (!result) {
+        response.writeHead(410, baseHeaders({ 'Content-Type': contentTypes['.html'], 'Cache-Control': 'no-store' }));
+        response.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>QR code expired</title><body style="font-family:sans-serif;text-align:center;padding:3rem 1.5rem"><h1>This QR code is no longer active</h1><p>Please scan the current code on the display.</p></body>');
+        return undefined;
+      }
+      response.writeHead(302, baseHeaders({ Location: result.destination, 'Cache-Control': 'no-store' }));
       response.end();
       return undefined;
     }

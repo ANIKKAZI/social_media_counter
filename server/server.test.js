@@ -205,27 +205,49 @@ test('one-use scan sessions deliver only to their own display and never follow c
   assert.equal(scanA.status, 302);
   assert.equal(scanA.headers.get('location'), 'https://www.instagram.com/shop/');
   assert.match(new TextDecoder().decode((await readerA.read()).value), /"activity":"spin"/);
-  assert.equal((await fetch(`${origin}/activity/${a}`, { redirect: 'manual' })).status, 410);
+  assert.equal((await readerA.read()).done, true);
+  const reused = await fetch(`${origin}/activity/${a}`, { redirect: 'manual' });
+  assert.equal(reused.status, 302);
+  assert.equal(reused.headers.get('location'), 'https://www.instagram.com/shop/');
   assert.equal(await Promise.race([eventB.then(() => 'event'), new Promise(resolve => setTimeout(() => resolve('none'), 30))]), 'none');
   assert.equal((await fetch(`${origin}/activity/${b}`, { redirect: 'manual' })).status, 302);
   assert.match(new TextDecoder().decode((await eventB).value), /"activity":"puzzle"/);
 });
 
-test('scan sessions require a connected display and are revoked when tenant access changes', async t => {
+test('scans that cannot trigger an activity still redirect; unknown codes get a friendly page', async t => {
   const { origin, app, addTenant, login } = await setup(t, { fetchImpl: instagramStub([]) });
   const tenant = addTenant('Cafe', 'tokenA');
   const { cookie } = await login(tenant);
   const base = `${origin}/d/${tenant.display_key}/api`;
-  const response = await fetch(`${base}/activity`, {
-    method: 'POST', headers: { Cookie: cookie, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ activity: 'puzzle', platform: 'google' }),
-  });
-  const { token } = await response.json();
-  assert.equal((await fetch(`${origin}/activity/${token}`)).status, 410);
-  const events = await fetch(`${base}/activity-events/${token}`, { headers: { Cookie: cookie } });
+  const create = async () => {
+    const response = await fetch(`${base}/activity`, {
+      method: 'POST', headers: { Cookie: cookie, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ activity: 'puzzle', platform: 'google' }),
+    });
+    return (await response.json()).token;
+  };
+  const scan = token => fetch(`${origin}/activity/${token}`, { redirect: 'manual' });
+  const review = 'https://g.page/r/google-review';
+
+  const unconnected = await create();
+  const redirected = await scan(unconnected);
+  assert.equal(redirected.status, 302);
+  assert.equal(redirected.headers.get('location'), review);
+  assert.equal((await fetch(`${base}/activity-events/${unconnected}`, { headers: { Cookie: cookie } })).status, 404);
+
+  const revoked = await create();
+  const events = await fetch(`${base}/activity-events/${revoked}`, { headers: { Cookie: cookie } });
   assert.equal(events.status, 200);
+  const reader = events.body.getReader();
+  await reader.read();
   app.tenants.update(tenant.id, { session_version: tenant.session_version + 1 });
-  assert.equal((await fetch(`${origin}/activity/${token}`)).status, 410);
+  assert.equal((await scan(revoked)).status, 302);
+  assert.equal((await reader.read()).done, true);
+
+  const unknown = await scan('A'.repeat(43));
+  assert.equal(unknown.status, 410);
+  assert.match(unknown.headers.get('content-type'), /text\/html/);
+  assert.match(await unknown.text(), /no longer active/);
 });
 
 test('Google scans redirect to the configured review page and disabled campaigns cannot start', async t => {
@@ -247,7 +269,7 @@ test('Google scans redirect to the configured review page and disabled campaigns
   assert.equal(response.headers.get('location'), 'https://example.com/review');
 });
 
-test('a connected activity session cannot be scanned after expiry', async t => {
+test('a connected activity session no longer triggers after expiry but still redirects', async t => {
   const { origin, addTenant, login } = await setup(t);
   const tenant = addTenant('Cafe', 'tokenA');
   const { cookie } = await login(tenant);
@@ -259,7 +281,10 @@ test('a connected activity session cannot be scanned after expiry', async t => {
   const { token } = await response.json();
   const events = await fetch(`${base}/activity-events/${token}`, { headers: { Cookie: cookie } });
   assert.equal(events.status, 200);
+  const reader = events.body.getReader();
+  await reader.read();
   const now = Date.now();
-  t.mock.method(Date, 'now', () => now + 90_001);
-  assert.equal((await fetch(`${origin}/activity/${token}`)).status, 410);
+  t.mock.method(Date, 'now', () => now + 120_001);
+  assert.equal((await fetch(`${origin}/activity/${token}`, { redirect: 'manual' })).status, 302);
+  assert.equal((await reader.read()).done, true);
 });

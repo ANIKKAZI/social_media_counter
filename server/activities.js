@@ -1,7 +1,11 @@
 const { randomBytes } = require('crypto');
 const { buildPublicConfig } = require('./settings');
 
-const SESSION_TTL_MS = 90_000;
+// A display shows each QR for 60s and keeps the previous one scannable for a 30s grace period.
+const SESSION_TTL_MS = 120_000;
+// Used or expired QR codes keep redirecting (without triggering anything) so late scanners aren't stranded.
+const RETIRED_TTL_MS = 60 * 60 * 1000;
+const MAX_RETIRED = 10_000;
 
 class ActivityError extends Error {}
 
@@ -17,12 +21,23 @@ function campaignAvailable(config) {
 
 function createActivities({ tenants, runtime }) {
   const sessions = new Map();
+  const retired = new Map();
+
+  function rememberRetired(token, destination) {
+    const now = Date.now();
+    for (const [key, value] of retired) {
+      if (value.expiresAt > now && retired.size < MAX_RETIRED) break;
+      retired.delete(key);
+    }
+    retired.set(token, { destination, expiresAt: now + RETIRED_TTL_MS });
+  }
 
   function remove(token) {
     const session = sessions.get(token);
     if (!session) return;
     sessions.delete(token);
     clearTimeout(session.timer);
+    rememberRetired(token, session.destination);
     if (session.response) session.response.end();
   }
 
@@ -64,19 +79,21 @@ function createActivities({ tenants, runtime }) {
     return true;
   }
 
+  // Returns where to send the phone and whether the display's activity was triggered, or null for an unknown code.
   function scan(token) {
     const session = sessions.get(token);
-    if (!session || !session.response || session.response.destroyed || session.response.writableEnded || session.expiresAt <= Date.now()) return null;
-    const tenant = tenants.getById(session.tenantId);
-    if (!tenant || tenant.status !== 'active' || tenant.session_version !== session.version ||
-        (session.activity === 'spin' && !campaignAvailable(buildPublicConfig(tenant.settings_json)))) {
-      remove(token);
-      return null;
+    if (!session) {
+      const old = retired.get(token);
+      return old && old.expiresAt > Date.now() ? { destination: old.destination, triggered: false } : null;
     }
-    session.response.write(`data: ${JSON.stringify({ activity: session.activity })}\n\n`);
-    const destination = session.destination;
+    const tenant = tenants.getById(session.tenantId);
+    const triggered = Boolean(session.response && !session.response.destroyed && !session.response.writableEnded &&
+      session.expiresAt > Date.now() && tenant && tenant.status === 'active' && tenant.session_version === session.version &&
+      (session.activity !== 'spin' || campaignAvailable(buildPublicConfig(tenant.settings_json))));
+    if (triggered) session.response.write(`data: ${JSON.stringify({ activity: session.activity })}\n\n`);
+    const { destination } = session;
     remove(token);
-    return destination;
+    return { destination, triggered };
   }
 
   function stop() {

@@ -21,7 +21,7 @@ const DEFAULT_COPY = {
   artAlt: 'Toronto night skyline with the CN Tower, built as a jigsaw puzzle',
   statusText: {
     incomplete: 'Puzzle in progress — scan to play',
-    verifying: 'Verifying…',
+    verifying: 'Scan received — completing your puzzle…',
     completed: 'Puzzle complete — thank you for playing!',
     error: 'The activity is unavailable. Please try again.',
   },

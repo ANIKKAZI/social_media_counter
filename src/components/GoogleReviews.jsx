@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { getAllDesigns } from '../designs';
 import { fetchGoogleReviews } from '../liveData';
+import usePersistentState from '../hooks/usePersistentState';
 
 const designs = getAllDesigns();
 const GOOGLE_POLL_INTERVAL_MS = 5 * 60 * 1000;
@@ -120,10 +121,17 @@ const panelStyles = {
 };
 
 export default function GoogleReviews({ config, onBack }) {
-  const [activeIndex, setActiveIndex] = useState(0);
-  const [autoRotate, setAutoRotate] = useState(false);
-  const [interval, setIntervalValue] = useState(30);
+  const [designId, setDesignId] = usePersistentState('design-google', designs[0].id);
+  const [autoRotate, setAutoRotate] = usePersistentState('auto-rotate-google', false);
+  const [interval, setIntervalValue] = usePersistentState('rotate-interval-google', 30);
   const [showPanel, setShowPanel] = useState(false);
+  const activeIndex = Math.max(0, designs.findIndex(d => d.id === designId));
+  const setActiveIndex = useCallback((next) => {
+    setDesignId(prev => {
+      const index = typeof next === 'function' ? next(Math.max(0, designs.findIndex(d => d.id === prev))) : next;
+      return designs[index].id;
+    });
+  }, [setDesignId]);
   const [visible, setVisible] = useState(true);
   const timer = useRef(null);
   const activityBusy = useRef(false);
@@ -144,7 +152,7 @@ export default function GoogleReviews({ config, onBack }) {
       setActiveIndex(index);
       setVisible(true);
     }, 400);
-  }, []);
+  }, [setActiveIndex]);
 
   useEffect(() => {
     if (!autoRotate) {
@@ -166,7 +174,7 @@ export default function GoogleReviews({ config, onBack }) {
       clearInterval(timer.current);
       if (rotationTransition.current) { clearTimeout(rotationTransition.current); rotationTransition.current = null; setVisible(true); }
     };
-  }, [autoRotate, interval]);
+  }, [autoRotate, interval, setActiveIndex]);
 
   const toggleFullscreen = () => {
     if (!document.fullscreenElement) {

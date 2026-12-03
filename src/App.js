@@ -8,6 +8,7 @@ import useRuntimeConfig from './hooks/useRuntimeConfig';
 import useWakeLock from './hooks/useWakeLock';
 import AccessGate from './components/AccessGate';
 import { fetchInstagramProfile, getDisplayBase } from './liveData';
+import { writePreference } from './preferences';
 
 const DEFAULT_FALLBACK_FETCH_INTERVAL_MS = 1_000;
 
@@ -39,6 +40,7 @@ function Display() {
   useWakeLock(kioskReady);
   const handleStart = useCallback(() => { requestKioskFullscreen(); setTimeout(() => setKioskReady(true), 200); }, []);
   const handleConnect = useCallback((info) => { setSession(info); setFollowers(info.followers); setTodayGrowth(0); requestKioskFullscreen(); }, []);
+  const handleBack = useCallback(() => { writePreference('platform', null); setSession(null); }, []);
   useEffect(() => {
     if (!hasSession) return undefined;
     let fallbackId;
@@ -61,7 +63,7 @@ function Display() {
     stream.onerror = startFallback;
     return () => { stream.close(); if (fallbackId) clearInterval(fallbackId); };
   }, [hasSession, runtimeConfig.fallbackPollIntervalMs]);
-  return <><>{!session ? <SetupPage onConnect={handleConnect} /> : session.platform === 'google' ? <GoogleReviews config={runtimeConfig} onBack={() => setSession(null)} /> : <DisplayManager followers={followers} todayGrowth={todayGrowth} username={session.displayName} profilePictureUrl={session.profilePictureUrl} onBack={() => setSession(null)} config={runtimeConfig} />}</><KioskSplash visible={!kioskReady} platform={session?.platform} onStart={handleStart} /></>;
+  return <><>{!session ? <SetupPage onConnect={handleConnect} /> : session.platform === 'google' ? <GoogleReviews config={runtimeConfig} onBack={handleBack} /> : <DisplayManager followers={followers} todayGrowth={todayGrowth} username={session.displayName} profilePictureUrl={session.profilePictureUrl} onBack={handleBack} config={runtimeConfig} />}</><KioskSplash visible={!kioskReady} platform={session?.platform} onStart={handleStart} /></>;
 }
 
 function App() {

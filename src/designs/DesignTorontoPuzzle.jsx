@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import InstagramPuzzleCounter from '../components/puzzle/InstagramPuzzleCounter';
 import { ProfileAvatar, GoogleIcon } from '../components/shared';
 import useActivitySession from '../hooks/useActivitySession';
+import useScanQueue from '../hooks/useScanQueue';
 
 export const COMPLETED_DISPLAY_MS = 10_000;
 
@@ -22,14 +23,13 @@ export default function DesignTorontoPuzzle({ followers, username, profilePictur
   const [isCompleted, setIsCompleted] = useState(false);
   const resetTimer = useRef(null);
 
-  const { qrUrl, error } = useActivitySession('puzzle', platform, !isCompleted, () => {
-    onActivityBusyChange?.(true);
+  const { enqueue, finish, waiting } = useScanQueue(() => {
     setIsCompleted(true);
-    clearTimeout(resetTimer.current);
-    resetTimer.current = setTimeout(() => { setIsCompleted(false); onActivityBusyChange?.(false); }, COMPLETED_DISPLAY_MS);
-  });
+    resetTimer.current = setTimeout(() => { setIsCompleted(false); finish(); }, COMPLETED_DISPLAY_MS);
+  }, onActivityBusyChange);
+  const { qrUrl, error } = useActivitySession('puzzle', platform, true, enqueue);
 
-  useEffect(() => () => { clearTimeout(resetTimer.current); onActivityBusyChange?.(false); }, [onActivityBusyChange]);
+  useEffect(() => () => clearTimeout(resetTimer.current), []);
 
   const header = (
     <>
@@ -44,7 +44,7 @@ export default function DesignTorontoPuzzle({ followers, username, profilePictur
       followerCount={followers}
       instagramUrl={qrUrl}
       isCompleted={isCompleted}
-      status={error && !isCompleted ? 'error' : undefined}
+      status={isCompleted ? undefined : waiting ? 'verifying' : error ? 'error' : undefined}
       header={header}
       copy={isGoogle ? GOOGLE_COPY : undefined}
     />
