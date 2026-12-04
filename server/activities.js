@@ -42,7 +42,7 @@ function createActivities({ tenants, runtime }) {
   }
 
   async function create(tenant, activity, platform) {
-    if (!['spin', 'puzzle'].includes(activity) || !['instagram', 'google'].includes(platform)) {
+    if (!['spin', 'puzzle', 'christmas'].includes(activity) || !['instagram', 'google'].includes(platform)) {
       throw new ActivityError('Invalid activity or platform.');
     }
     const config = buildPublicConfig(tenant.settings_json);

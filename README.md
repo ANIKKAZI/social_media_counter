@@ -23,12 +23,13 @@ The React app is in `src/`, the server and CLI are in `server/`, and Docker Comp
 
 ### Promotional activities
 
-Follower and review counts remain independent of promotions: count changes never start a wheel or puzzle. On the Spin to Win and Toronto Puzzle designs, each screen displays a single-use QR code for its own active session. Scanning it sends the phone straight to the configured Instagram profile or Google review page and tells that screen to start its activity. Sessions are held in server memory and are lost on restart; displays reconnect and show a new QR automatically.
+Follower and review counts remain independent of promotions: count changes never start an activity. On the Spin to Win, Toronto Puzzle and Christmas Wonderland designs, each screen displays a single-use QR code for its own active session. Scanning it sends the phone straight to the configured Instagram profile or Google review page and tells that screen to start its activity. Sessions are held in server memory and are lost on restart; displays reconnect and show a new QR automatically.
 
 How a scan plays out on the display:
 
 - **Delay:** the activity starts about 10 seconds after the scan (`SCAN_DELAY_MS` in `src/hooks/useScanQueue.js`), so the customer can reach the social page and look back at the display. The server cannot tell when the phone actually arrives, so this is a fixed delay.
 - **Result time:** the wheel result stays up for 20 seconds (`RESULT_MS` in `src/designs/DesignSpinToWin.jsx`); the puzzle stays complete for 10 seconds.
+- **Christmas rewards:** the Christmas display shows the first active configured spin reward other than "TRY AGAIN" while the spin campaign is active, or a holiday greeting if none is available. The reveal stays up for 12 seconds.
 - **Queue:** the QR stays visible during an activity. Up to three scans made meanwhile wait and play one after another; further scans still reach the social page but do not play.
 - **Rotation:** a new QR replaces the old one every 60 seconds, and the old one keeps working for another 30 seconds. After a scan the next QR appears immediately.
 - **Late or repeated scans:** a QR that was already used, has expired, or whose display disconnected still sends the phone to the social page, but does not trigger an activity. Only a code the server has never seen (for example after a restart) shows an "no longer active" page.
@@ -255,13 +256,55 @@ If Docker reports permission denied, check `groups` for `docker`. Group changes 
 
 ## Manage tenants
 
-List tenant IDs, links and token status:
+### List all existing tenants and their keys
 
+Display all tenants with their IDs, names, links, and token status.
+
+**On VPS:**
 ```bash
 docker compose --env-file server.env exec app node server/cli.js list
 ```
 
+**Locally:**
+```powershell
+npm run tenant -- list
+```
+
+The output shows tenant IDs, display links, and whether Instagram/Google credentials are configured. Example:
+```
+#1 Joe's Cafe [active]
+  URL: http://localhost:4000/d/YOUR_DISPLAY_KEY_HERE
+  Instagram: token expires 2024-12-31 | Google: set
+#2 Local Test [active]
+  URL: http://localhost:4000/d/ANOTHER_KEY_HERE
+  Instagram: not set | Google: not set
+```
+
 The output contains sensitive display links. In the following commands replace `1` with the correct tenant ID.
+
+### CLI commands reference
+
+| Command | Purpose |
+| --- | --- |
+| `create --name "Business" [--env file.env] [--pin 1234]` | Create a new tenant (generates random key; random PIN if omitted) |
+| `list` | Show all businesses, their URLs and token status |
+| `update <id\|key> --env file.env` | Re-apply a customer env file (tokens, Place ID, settings) |
+| `set-token <id\|key> <token> [--expires-days 60]` | Replace the Instagram token |
+| `set-pin <id\|key> [pin]` | Change the PIN (random if omitted); signs out all devices |
+| `rotate-key <id\|key>` | Issue a new URL key; the old link stops working |
+| `rename <id\|key> "New name"` | Rename a tenant |
+| `disable <id\|key>` \| `enable <id\|key>` | Disable or enable a tenant |
+| `backup [dir]` | Write a consistent database copy (keeps the last 14) |
+
+**Usage on VPS:**
+```bash
+docker compose --env-file server.env exec app node server/cli.js <command>
+```
+
+**Usage locally:**
+```powershell
+npm run tenant -- <command>
+```
 
 ### Update a tenant from its file
 

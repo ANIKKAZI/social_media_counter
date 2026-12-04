@@ -19,6 +19,7 @@ import Design12 from './Design12';
 import Design13 from './Design13';
 import DesignHalloween from './DesignHalloween';
 import DesignDiwali from './DesignDiwali';
+import DesignChristmas from './DesignChristmas';
 import DesignTorontoPuzzle from './DesignTorontoPuzzle';
 import DesignSpinToWin from './DesignSpinToWin';
 
@@ -40,6 +41,7 @@ export const DESIGNS = [
   { id: 'spin-to-win', Component: DesignSpinToWin, name: 'Spin to Win', category: 'engagement' },
   { id: 'halloween', Component: DesignHalloween, name: 'Halloween Special', category: 'holiday' },
   { id: 'diwali', Component: DesignDiwali, name: 'Diwali Celebration', category: 'holiday' },
+  { id: 'christmas', Component: DesignChristmas, name: 'Christmas Wonderland', category: 'holiday' },
 ];
 
 /**

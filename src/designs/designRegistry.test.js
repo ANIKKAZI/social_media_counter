@@ -18,6 +18,7 @@ describe('Design Registry', () => {
       const designIds = designs.map(d => d.id);
       expect(designIds).toContain('halloween');
       expect(designIds).toContain('diwali');
+      expect(designIds).toContain('christmas');
     });
 
     it('should include all original designs', () => {
@@ -50,6 +51,12 @@ describe('Design Registry', () => {
       const design = getDesignById('diwali');
       expect(design).toBeDefined();
       expect(design.name).toBe('Diwali Celebration');
+    });
+
+    it('should find Christmas design by ID', () => {
+      const design = getDesignById('christmas');
+      expect(design).toBeDefined();
+      expect(design.name).toBe('Christmas Wonderland');
     });
 
     it('should return undefined for non-existent design', () => {

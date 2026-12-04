@@ -185,6 +185,7 @@ test('one-use scan sessions deliver only to their own display and never follow c
   assert.equal((await fetch(`${base}/activity`, { method: 'POST' })).status, 401);
   const a = await create('spin');
   const b = await create('puzzle');
+  const c = await create('christmas');
   assert.notEqual(a, b);
   const otherEvents = `${origin}/d/${other.display_key}/api/activity-events/${a}`;
   assert.equal((await fetch(otherEvents, { headers: { Cookie: otherCookie } })).status, 404);
@@ -197,9 +198,12 @@ test('one-use scan sessions deliver only to their own display and never follow c
   };
   const readerA = await stream(a);
   const readerB = await stream(b);
+  const readerC = await stream(c);
   const eventB = readerB.read();
+  const eventC = readerC.read();
   await fetch(`${base}/followers`, { headers: { Cookie: cookie } });
   assert.equal(await Promise.race([eventB.then(() => 'event'), new Promise(resolve => setTimeout(() => resolve('none'), 30))]), 'none');
+  assert.equal(await Promise.race([eventC.then(() => 'event'), new Promise(resolve => setTimeout(() => resolve('none'), 30))]), 'none');
 
   const scanA = await fetch(`${origin}/activity/${a}`, { redirect: 'manual' });
   assert.equal(scanA.status, 302);
@@ -212,6 +216,8 @@ test('one-use scan sessions deliver only to their own display and never follow c
   assert.equal(await Promise.race([eventB.then(() => 'event'), new Promise(resolve => setTimeout(() => resolve('none'), 30))]), 'none');
   assert.equal((await fetch(`${origin}/activity/${b}`, { redirect: 'manual' })).status, 302);
   assert.match(new TextDecoder().decode((await eventB).value), /"activity":"puzzle"/);
+  assert.equal((await fetch(`${origin}/activity/${c}`, { redirect: 'manual' })).status, 302);
+  assert.match(new TextDecoder().decode((await eventC).value), /"activity":"christmas"/);
 });
 
 test('scans that cannot trigger an activity still redirect; unknown codes get a friendly page', async t => {
